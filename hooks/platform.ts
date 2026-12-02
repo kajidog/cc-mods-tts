@@ -18,12 +18,6 @@ export function tempDirectoryCommand(isWindows: boolean): string[] {
     : ["mktemp", "-d", "/tmp/claude-tts-XXXXXXXXXX"]
 }
 
-export function removeFilesCommand(files: string[], isWindows: boolean): string[] {
-  return isWindows
-    ? powershellCommand(`Remove-Item -LiteralPath ${files.map(quotePowerShell).join(", ")} -Force -ErrorAction SilentlyContinue; exit 0`)
-    : ["rm", "-f", ...files]
-}
-
 export function removeDirectoryCommand(directory: string, isWindows: boolean): string[] {
   return isWindows
     ? powershellCommand(`Remove-Item -LiteralPath ${quotePowerShell(directory)} -Recurse -Force -ErrorAction SilentlyContinue; exit 0`)

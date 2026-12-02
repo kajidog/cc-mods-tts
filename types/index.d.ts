@@ -76,6 +76,9 @@ export type Tts = {
   stop: () => Promise<void>
 }
 
+/** EngineState under another name: inside `declare module "claude-code"`, EngineState names the engine's own values. */
+export type TtsEngineState = EngineState
+
 declare module "claude-code" {
   interface EngineInterface {
     tts: Tts
@@ -94,7 +97,7 @@ declare module "claude-code" {
       /** Published for other mods: what this session is saying. */
       speech: SpeechState
       /** Published for other mods: the engine in use and whether it answers. */
-      engine: EngineState
+      engine: TtsEngineState
     }
   }
 }

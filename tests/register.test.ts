@@ -67,6 +67,7 @@ function host(on: On, blockedInput?: string, isWindows = false) {
   })
   on("turn.start", (_, e) => ({ turnId: e.turnId }))
   on("turn.complete", (_, e) => ({ text: e.answer }))
+  on("session.state", (_, e) => ({ status: e.status }))
   // A test may hold the engine check's answer and the removal of audio files, and make synthesis fail.
   // `isStreamRefused` has a stream play nothing, as an engine without streaming does; `streamExit` and
   // `streamStderr` are what a stream that plays ends with, the stderr written as it starts.
@@ -78,16 +79,27 @@ function host(on: On, blockedInput?: string, isWindows = false) {
     isStreamRefused: false,
     streamExit: 0,
     streamStderr: "",
+    /** What a removal through Claude Code rejects with; undefined removes. */
+    removeError: undefined as Error | undefined,
   }
   on("process.run", async (_, e) => {
     commands.push([...e.argv])
     if (e.argv[3] === "probe") await engine.check
-    if (e.argv[0] === "rm") await engine.cleanup
     let stdout = ""
     if (e.argv[0] === "mktemp") stdout = `/tmp/claude-tts-test${++directories}\n`
     else if (e.argv.at(-1)?.includes("CreateDirectory")) stdout = `C:\\Users\\日本語 Test\\Temp\\claude-tts-test${++directories}\r\n`
     else if (e.argv.at(-1)?.includes("Get-Command ffplay")) stdout = "powershell\r\n"
     return { value: { exitCode: 0, stdout, stderr: "", isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  // Files removed through Claude Code, in the order asked; the audio files of clips are, with no command run.
+  // The engine resolves each path by the rules of the machine running the test (`/tmp/x` is `D:\tmp\x` on
+  // Windows), so they are kept with `/` for separators and compared by their ends.
+  const removed: string[] = []
+  on("fs.remove", async (_, e) => {
+    removed.push(e.path.replaceAll("\\", "/"))
+    await engine.cleanup
+    if (engine.removeError !== undefined) throw engine.removeError
+    return { value: undefined }
   })
   on("clock.after", () => new Promise<{ value: undefined }>(() => {}))
   // The host's clock, which a test moves on by hand.
@@ -135,11 +147,11 @@ function host(on: On, blockedInput?: string, isWindows = false) {
     return { value: { code: 0, signal: null } }
   })
   return {
-    commands, processes, started, cancelled, floor, clock, engine, statuses, toasts, placed, audio,
+    commands, processes, started, cancelled, floor, clock, engine, statuses, toasts, placed, audio, removed,
     /** Waits until synthesis and playback stop asking the host for anything. */
     idle: async () => {
-      for (let seen = -1; seen !== commands.length + processes.length;) {
-        seen = commands.length + processes.length
+      for (let seen = -1; seen !== commands.length + processes.length + removed.length;) {
+        seen = commands.length + processes.length + removed.length
         await settle()
       }
     },
@@ -716,6 +728,30 @@ test("clear cleans the directory and allows speech in a fresh private directory"
   expect(observed.processes[0]?.argv[1]).toBe("/tmp/claude-tts-test2/000000.wav")
 })
 
+test("a played clip's files are removed through Claude Code, with no command run", { options }, async ($, on) => {
+  const observed = host(on)
+  await $.session.start(start)
+  await $.command.run(command("test 一文目。"))
+  await observed.idle()
+  await settle()
+  expect(observed.spoken()).toEqual(["一文目。"])
+  expect(observed.removed.some(path => path.endsWith("/claude-tts-test1/000000.wav"))).toBe(true)
+  expect(observed.commands.some(argv => argv[0] === "rm")).toBe(false)
+})
+
+test("a clip file that cannot be removed leaves the next sentence read", { options }, async ($, on) => {
+  const observed = host(on)
+  observed.engine.removeError = new Error("fs.remove failed: EBUSY")
+  await $.session.start(start)
+  await $.command.run(command("test 一文目。"))
+  await observed.idle()
+  await $.command.run(command("test 二文目。"))
+  await observed.idle()
+  await settle()
+  expect(observed.spoken()).toEqual(["一文目。", "二文目。"])
+  expect(observed.statuses.at(-1)).toBeUndefined()
+})
+
 test("Windows auto playback and cleanup stay native across a session clear", { options: { ...options, player: "auto" } }, async ($, on) => {
   const observed = host(on, undefined, true)
   await $.session.start(start)
@@ -724,7 +760,8 @@ test("Windows auto playback and cleanup stay native across a session clear", { o
   expect(observed.spoken()).toEqual(["最初。"])
   expect(observed.processes[0]?.argv[1]).toBe("C:\\Users\\日本語 Test\\Temp\\claude-tts-test1/000000.wav")
   expect(observed.processes.map(e => e.argv.at(-1))).toContainEqual(expect.stringContaining("Media.SoundPlayer"))
-  expect(observed.commands.map(argv => argv.at(-1))).toContainEqual(expect.stringContaining("Remove-Item -LiteralPath"))
+  expect(observed.removed.some(path => path.endsWith("/日本語 Test/Temp/claude-tts-test1/000000.wav"))).toBe(true)
+  expect(observed.commands.flat().some(arg => arg.includes("000000.wav"))).toBe(false)
   expect(observed.commands).toContainEqual(["where.exe", "synth"])
   await $.session.end({ reason: "clear", sessionId: "session", resume: { id: "session" } })
   expect(observed.commands.map(argv => argv.at(-1))).toContainEqual(expect.stringContaining("-Recurse -Force"))
@@ -1173,8 +1210,64 @@ test("a clip read from a file after a refusal leaves no trimmed copy behind", { 
   await $.command.run(command("test 一文目。"))
   await observed.idle()
   await settle()
-  const removals = observed.commands.filter(argv => argv[0] === "rm").flat()
-  expect(removals.some(arg => arg.endsWith("000000.wav.t.wav"))).toBe(true)
+  expect(observed.removed.some(path => path.endsWith("000000.wav.t.wav"))).toBe(true)
+})
+
+test("a sandboxed command asking for the network cuts off the reading and is announced", { options: { ...options, mode: "final" } }, async ($, on) => {
+  const observed = host(on, "答えです。")
+  await $.session.start(start)
+  await $.turn.complete(completed("答えです。"))
+  await observed.started
+  await $.session.state({ status: "waiting", waitingFor: "sandbox request" })
+  await observed.idle()
+  await settle()
+  expect(observed.cancelled).toEqual(["答えです。"])
+  expect(observed.spoken()).toEqual(["答えです。", "ネットワークの許可をお願いします。"])
+})
+
+test("a wait is announced once as it starts, and a permission prompt or a dialog not at all", { options }, async ($, on) => {
+  const observed = host(on)
+  await $.session.start(start)
+  const states = [
+    { status: "waiting", waitingFor: "worker request" },
+    { status: "waiting", waitingFor: "worker request" },
+    { status: "waiting", waitingFor: "goal proposal" },
+    { status: "busy" },
+    { status: "waiting", waitingFor: "permission prompt" },
+    { status: "waiting", waitingFor: "dialog open" },
+    { status: "idle" },
+    { status: "waiting", waitingFor: "input needed" },
+    { status: "idle" },
+    { status: "waiting", waitingFor: "worker request" },
+  ] as const
+  for (const state of states) {
+    await $.session.state(state)
+    await observed.idle()
+  }
+  await settle()
+  // A notice is synthesized once, then played again from its file.
+  expect(observed.spoken()).toEqual(["チームのエージェントが許可を待っています。", "ゴールの確認をお願いします。", "入力をお願いします。"])
+  expect(observed.plays()).toHaveLength(4)
+})
+
+test("an empty wait notice says nothing and keeps reading", { options: { ...options, mode: "final", noticeSandbox: "" } }, async ($, on) => {
+  const observed = host(on, "答えです。")
+  await $.session.start(start)
+  await $.turn.complete(completed("答えです。"))
+  await observed.started
+  await $.session.state({ status: "waiting", waitingFor: "sandbox request" })
+  await settle()
+  expect(observed.cancelled).toEqual([])
+  expect(observed.spoken()).toEqual(["答えです。"])
+})
+
+test("waits are not announced while tts is off", { options: { ...options, enabled: false } }, async ($, on) => {
+  const observed = host(on)
+  await $.session.start(start)
+  await $.session.state({ status: "waiting", waitingFor: "sandbox request" })
+  await observed.idle()
+  await settle()
+  expect(observed.spoken()).toEqual([])
 })
 
 /** Mounts the row placed under an answer, as a surface draws it. */

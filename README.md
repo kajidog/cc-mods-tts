@@ -32,7 +32,7 @@ Claude Code の mod（関数フックのプラグイン）。Claude の返答を
 
 ## セットアップ
 
-Claude Code 2.1.314 以降（回答の下の行 `$.ui.place` が入ったバージョン）。どちらか一方で使えるようにできます。
+Claude Code 2.1.333 以降（Esc のキー入力 `ui.key`、操作待ちの状態 `session.state`、ファイルの削除 `$.fs.remove` が入ったバージョン）。それより古い Claude Code では、2.1.323 以降なら Mod ごと無効になります（`plugin.json` の `engines`）。どちらか一方で使えるようにできます。
 
 ### A. GitHub からインストール（使うだけなら）
 
@@ -160,6 +160,8 @@ B の場合は `--plugin-dir` を付けずに起動するか、`CLAUDE_CODE_PLUG
 
 回答が終わるたびに、その下に「▶ 読み上げ」ボタンの行を置きます。押すと、その回答を文字数の上限なしで最初から読み直します。その回答を読んでいる間は「■ 止める」に変わり、押すと止まります。行は画面だけのもので、Claude には渡りません。`--resume` で再開した会話には出ず、ボタンが使えるのは最新の50件までです。いらなければ `/config` の `TTS: Replay button under answers` をオフにしてください。
 
+読み上げ中にプロンプトで Esc を押すと、読み上げを止めます。止めるのは Claude が何もしていないときだけで、Claude が動いている間の Esc はこれまで通り Claude を止めます（そのときも読み上げは止まります）。入力補完の候補が出ているときの Esc は、候補を閉じるだけです。ターミナルでだけ働きます。いらなければ `/config` の `TTS: Stop on Esc` をオフにしてください。
+
 声の候補が多い場合は64件ずつ表示します。`p` / `n`（Previous / Next）でページを切り替え、↑↓と Enter で選択できます。最初は現在の声があるページを開きます。
 
 ### 読み上げモード
@@ -188,8 +190,12 @@ B の場合は `--plugin-dir` を付けずに起動するか、`CLAUDE_CODE_PLUG
 | プランの承認（ExitPlanMode） | プランの確認をお願いします。 |
 | Bash の許可 | コマンドの確認をお願いします。＋コマンドの説明（description） |
 | その他のツールの許可 | ツールの許可をお願いします。 |
+| サンドボックス内のコマンドのネットワーク許可 | ネットワークの許可をお願いします。 |
+| チームのエージェントからの許可の依頼 | チームのエージェントが許可を待っています。 |
+| Claude からのセッションのゴールの提案 | ゴールの確認をお願いします。 |
+| MCP サーバーなどからの入力の依頼 | 入力をお願いします。 |
 
-許可は `classic.PermissionRequest`（ダイアログを出すときに発火）で拾うので、ルールや auto モードで自動判定された呼び出しでは鳴らない。通知の音声は初回だけ合成し、以降は使い回す。
+許可は `classic.PermissionRequest`（ダイアログを出すときに発火）で拾うので、ルールや auto モードで自動判定された呼び出しでは鳴らない。下の4つは `session.state`（セッションが操作待ちになったときに発火）の待っている理由で拾い、同じ操作待ちが続く間は1回だけ通知する。自分で開いた `/config` などの画面では鳴らない。通知の音声は初回だけ合成し、以降は使い回す。
 
 ### 複数のセッション
 
@@ -238,6 +244,7 @@ B の場合は `--plugin-dir` を付けずに起動するか、`CLAUDE_CODE_PLUG
 | TTS: Take turns with other sessions（`sharePlayback`） | 複数のセッションが読み上げるとき、1つずつ順番に再生する。オフにすると各セッションがすぐに再生する（音声が重なることがある） | オン |
 | TTS: Max wait for other sessions（`maxWaitSeconds`） | ほかのセッションが読み上げている間、ツール前の発言を待たせる最大秒数。超えたら捨てる。通知と最終回答は常に待って読む。0 で無制限 | 60 |
 | TTS: Stop on new prompt（`interruptOnPrompt`） | プロンプト送信で読み上げを止める | true |
+| TTS: Stop on Esc（`stopOnEscape`） | Claude が何もしていないとき、プロンプトでの Esc で読み上げを止める（上記） | true |
 | TTS: Replay button under answers（`replayButton`） | 回答の下に、読み直す・止めるボタンの行を置く | true |
 | TTS: Prompt for the model（`modelPrompt`） | 読み上げ中（stream / final モード）に Claude のシステムプロンプトへ足す文。説明・進捗報告は原則日本語にし、コード・引用・ユーザーの言語指定は保持する。空にすると何も足さない | 応答は音声で読み上げられています。説明やツール呼び出しの合間の進捗報告は原則として日本語で書いてください。ただし、コード・識別子・引用はそのまま保持し、ユーザーが指定した言語を優先してください。 |
 | TTS: Read the summary only（`summary`） | 長い回答の1行目に要約を書くよう Claude に頼み、要約があればそれだけ読む（stream / final モード）。`/tts summary on` / `off` と同じ | false |
@@ -252,6 +259,10 @@ B の場合は `--plugin-dir` を付けずに起動するか、`CLAUDE_CODE_PLUG
 | TTS notice: plan（`noticePlan`） | プランの承認待ちで言う文 | プランの確認をお願いします。 |
 | TTS notice: command（`noticeCommand`） | Bash の許可ダイアログで、コマンドの説明の前に言う文 | コマンドの確認をお願いします。 |
 | TTS notice: tool（`noticeTool`） | その他のツールの許可ダイアログで言う文 | ツールの許可をお願いします。 |
+| TTS notice: sandbox（`noticeSandbox`） | サンドボックス内のコマンドがネットワークの許可を待つときに言う文 | ネットワークの許可をお願いします。 |
+| TTS notice: teammate（`noticeTeammate`） | チームのエージェントが許可を待つときに言う文 | チームのエージェントが許可を待っています。 |
+| TTS notice: goal（`noticeGoal`） | Claude がセッションのゴールを提案したときに言う文 | ゴールの確認をお願いします。 |
+| TTS notice: input（`noticeInput`） | MCP サーバーなどが入力を待つときに言う文 | 入力をお願いします。 |
 | TTS notice: cut（`noticeCut`） | 文字数の上限で残りを飛ばすときに言う文。この後に応答の最後の1文を読む | 途中を省略します。 |
 | TTS notice: code（`noticeCode`） | コードブロックを飛ばすところで言う文（stream / final モード） | コードは省略します。 |
 | TTS notice: table（`noticeTable`） | 表を飛ばすところで言う文（stream / final モード） | 表は省略します。 |
@@ -259,18 +270,18 @@ B の場合は `--plugin-dir` を付けずに起動するか、`CLAUDE_CODE_PLUG
 
 </details>
 
-通知の文はどれも空にするとその通知の読み上げをスキップできます（注：スキップしても既存の再生は止まります）。  
+通知の文はどれも空にするとその通知の読み上げをスキップできます（注：スキップしても既存の再生は止まります。sandbox / teammate / goal / input を空にした場合は、止めずに読み続けます）。  
 質問やコマンドの通知を空にした場合は、質問文・コマンドの説明も読みません。
 
 Irodori の速度の対応範囲は **0.25〜4** です。Mod ではこの下限による入力エラーは出しませんが、範囲外の値は Irodori サーバーが拒否する場合があります。文字数の上限に、省略やコードを知らせる通知文と、省略後に読む最後の1文は含みません。上限をまたぐ文は途中まで読まずに飛ばします。最後の1文が300文字を超える場合は読みません。
 
-音声ファイルはセッション用の一時ディレクトリに保存し、再生後に削除します。macOS / Linux / WSL では所有者のみアクセスできる権限で作成し、Windows ネイティブではユーザーの一時フォルダ（`%TEMP%`）のアクセス権を引き継ぎます。通知キャッシュはセッション終了時・Mod の再読み込み時に削除します。プロセスの強制終了などで清掃が実行できなかった場合は、一時ディレクトリに残ることがあります。
+音声ファイルはセッション用の一時ディレクトリに保存し、再生後に削除します（Claude Code のファイル操作 `$.fs.remove` で消すので、`rm` や PowerShell は起動しません）。macOS / Linux / WSL では所有者のみアクセスできる権限で作成し、Windows ネイティブではユーザーの一時フォルダ（`%TEMP%`）のアクセス権を引き継ぎます。通知キャッシュはセッション終了時・Mod の再読み込み時に削除します。プロセスの強制終了などで清掃が実行できなかった場合は、一時ディレクトリに残ることがあります。
 
 ## 前提
 
 - `curl`（Windows では `curl.exe`）
 - `mktemp`（macOS / Linux / WSL の一時ディレクトリ作成に使用）
-- Windows ネイティブ: Windows PowerShell（`powershell.exe`、一時ファイルの管理と再生に使用）
+- Windows ネイティブ: Windows PowerShell（`powershell.exe`、一時ディレクトリの作成・削除と再生に使用）
 - 再生: `ffplay` / `paplay` / `aplay` / `afplay` / `powershell.exe`（Windows・WSL）のいずれか（`player: auto` で自動選択）。`player: claude` では不要（macOS / Linux / WSL では `base64` を使う）
 
 ## 開発
@@ -288,7 +299,7 @@ npm run check  # lint・validate・型チェック・test をまとめて実行
 
 CI（`.github/workflows/ci.yml`）は main への push と PR で lint を実行し、Linux・Windows で validate・型チェック・test を実行します。型チェックの前に、上記の初期化コマンドで `.claude-plugin/types/` を生成します。対話セッションや API キーは不要です。
 
-API は early access のため、Claude Code の更新で変わることがある（CI で確認しているバージョン: 2.1.314）。
+API は early access のため、Claude Code の更新で変わることがある（CI で確認しているバージョン: 2.1.333）。
 
 
 ### エンジンを追加する
