@@ -92,9 +92,11 @@ function host(on: On, blockedInput?: string, isWindows = false) {
     return { value: { exitCode: 0, stdout, stderr: "", isStdoutTruncated: false, isStderrTruncated: false } }
   })
   // Files removed through Claude Code, in the order asked; the audio files of clips are, with no command run.
+  // The engine resolves each path by the rules of the machine running the test (`/tmp/x` is `D:\tmp\x` on
+  // Windows), so they are kept with `/` for separators and compared by their ends.
   const removed: string[] = []
   on("fs.remove", async (_, e) => {
-    removed.push(e.path)
+    removed.push(e.path.replaceAll("\\", "/"))
     await engine.cleanup
     if (engine.removeError !== undefined) throw engine.removeError
     return { value: undefined }
@@ -733,7 +735,7 @@ test("a played clip's files are removed through Claude Code, with no command run
   await observed.idle()
   await settle()
   expect(observed.spoken()).toEqual(["一文目。"])
-  expect(observed.removed).toContain("/tmp/claude-tts-test1/000000.wav")
+  expect(observed.removed.some(path => path.endsWith("/claude-tts-test1/000000.wav"))).toBe(true)
   expect(observed.commands.some(argv => argv[0] === "rm")).toBe(false)
 })
 
@@ -758,8 +760,7 @@ test("Windows auto playback and cleanup stay native across a session clear", { o
   expect(observed.spoken()).toEqual(["最初。"])
   expect(observed.processes[0]?.argv[1]).toBe("C:\\Users\\日本語 Test\\Temp\\claude-tts-test1/000000.wav")
   expect(observed.processes.map(e => e.argv.at(-1))).toContainEqual(expect.stringContaining("Media.SoundPlayer"))
-  // Resolved against the working directory by the engine, which a Linux host running the test is.
-  expect(observed.removed.some(path => path.endsWith("C:\\Users\\日本語 Test\\Temp\\claude-tts-test1/000000.wav"))).toBe(true)
+  expect(observed.removed.some(path => path.endsWith("/日本語 Test/Temp/claude-tts-test1/000000.wav"))).toBe(true)
   expect(observed.commands.flat().some(arg => arg.includes("000000.wav"))).toBe(false)
   expect(observed.commands).toContainEqual(["where.exe", "synth"])
   await $.session.end({ reason: "clear", sessionId: "session", resume: { id: "session" } })
