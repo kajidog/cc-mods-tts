@@ -6,6 +6,9 @@
     "name": "kajidog"
   },
   "types": "./types/index.d.ts",
+  "engines": {
+    "claude-code": ">=2.1.333"
+  },
   "userConfig": {
     "enabled": {
       "type": "boolean",
@@ -96,6 +99,12 @@
       "type": "boolean",
       "title": "TTS: Stop on new prompt",
       "description": "Stop speaking when you submit a new prompt.",
+      "default": true
+    },
+    "stopOnEscape": {
+      "type": "boolean",
+      "title": "TTS: Stop on Esc",
+      "description": "Stop speaking when you press Esc at the prompt while Claude is not working. While Claude works, Esc interrupts it as before, which stops the speech too.",
       "default": true
     },
     "replayButton": {
@@ -193,6 +202,30 @@
       "title": "TTS notice: tool",
       "description": "Said as any other tool's permission dialog opens. Empty: say nothing.",
       "default": "ツールの許可をお願いします。"
+    },
+    "noticeSandbox": {
+      "type": "string",
+      "title": "TTS notice: sandbox",
+      "description": "Said as a sandboxed command waits for you to allow network access. Empty: say nothing and keep reading.",
+      "default": "ネットワークの許可をお願いします。"
+    },
+    "noticeTeammate": {
+      "type": "string",
+      "title": "TTS notice: teammate",
+      "description": "Said as a teammate agent waits for your permission. Empty: say nothing and keep reading.",
+      "default": "チームのエージェントが許可を待っています。"
+    },
+    "noticeGoal": {
+      "type": "string",
+      "title": "TTS notice: goal",
+      "description": "Said as Claude proposes a session goal for you to approve. Empty: say nothing and keep reading.",
+      "default": "ゴールの確認をお願いします。"
+    },
+    "noticeInput": {
+      "type": "string",
+      "title": "TTS notice: input",
+      "description": "Said as an MCP server or a setup step waits for your input. Empty: say nothing and keep reading.",
+      "default": "入力をお願いします。"
     },
     "noticeCut": {
       "type": "string",

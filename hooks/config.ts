@@ -16,6 +16,11 @@ export type Notices = {
   plan: string
   command: string
   tool: string
+  /** Said as Claude Code waits on the person for something no dialog notice above covers (`session.state`). */
+  sandbox: string
+  teammate: string
+  goal: string
+  input: string
   cut: string
   code: string
   table: string
@@ -32,6 +37,10 @@ const NOTICE_OPTIONS: Record<keyof Notices, string> = {
   plan: "noticePlan",
   command: "noticeCommand",
   tool: "noticeTool",
+  sandbox: "noticeSandbox",
+  teammate: "noticeTeammate",
+  goal: "noticeGoal",
+  input: "noticeInput",
   cut: "noticeCut",
   code: "noticeCode",
   table: "noticeTable",
@@ -53,6 +62,8 @@ export type TtsConfig = {
   /** Seconds text before a tool call waits for another session to finish; 0: no limit. */
   maxWaitSeconds: number
   interruptOnPrompt: boolean
+  /** Esc at the prompt stops the reading while Claude is not working. */
+  stopOnEscape: boolean
   /** Place a row under each answer whose button reads it again. */
   replayButton: boolean
   /** Added to the system prompt while replies are read; empty: nothing. */
@@ -76,6 +87,7 @@ export function toConfig(options: PluginOptions): TtsConfig {
     sharePlayback: options.sharePlayback !== false,
     maxWaitSeconds: Math.max(0, Number(options.maxWaitSeconds ?? 60) || 0),
     interruptOnPrompt: options.interruptOnPrompt === true,
+    stopOnEscape: options.stopOnEscape !== false,
     replayButton: options.replayButton !== false,
     modelPrompt: String(options.modelPrompt ?? "").trim(),
     summary: options.summary === true,

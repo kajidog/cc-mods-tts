@@ -11,6 +11,26 @@ export const DIALOG_TOOLS: ReadonlySet<string> = new Set(["AskUserQuestion", "Ex
  */
 export type DialogSpeech = { notice: string; detail: Spoken[] }
 
+/**
+ * The notice said as the session starts waiting on the person, by `waitingFor` as `session.state` names
+ * it; empty where its setting is. Undefined where none is due here: a permission prompt is announced with
+ * its tool by the hooks above, and a dialog open is often one the person opened (Claude Code notifies none).
+ */
+export function waitingNotice(waitingFor: string | undefined, notices: Notices): string | undefined {
+  switch (waitingFor) {
+    case "sandbox request":
+      return notices.sandbox
+    case "worker request":
+      return notices.teammate
+    case "goal proposal":
+      return notices.goal
+    case "input needed":
+      return notices.input
+    default:
+      return undefined
+  }
+}
+
 export function dialogSpeech(tool: string, input: unknown, notices: Notices): DialogSpeech {
   const fields = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>
   switch (tool) {

@@ -1,11 +1,12 @@
 import { atom, read, update } from "claude-code"
-import type { EngineInterface, Register } from "claude-code"
+import type { EngineInterface, Register, SessionState as SessionActivity } from "claude-code"
 
 import type { AnswerRow, AnswerRows, EngineState, Picker, Setting, SpeechState, Tts } from "../types"
 
 import { Channel } from "./channel"
 import { type Notices, type ReadMode, type TtsConfig, toConfig } from "./config"
-import { DIALOG_TOOLS, dialogSpeech } from "./dialog-text"
+import { DIALOG_TOOLS, dialogSpeech, waitingNotice } from "./dialog-text"
+import { isEscapeForSpeech } from "./escape"
 import {
   ANSWER_PRIORITY,
   acquireCommand,
@@ -22,7 +23,7 @@ import {
 import { type EngineName, ENGINES, type LoadedEngine, type Step } from "./engines"
 import { type Pin, PINS_KEY, type Pins, pinnedOptions, toPins } from "./pins"
 import { lastAnswer, replayBlocks, replayOptions } from "./replay"
-import { removeDirectoryCommand, removeFilesCommand, tempDirectoryCommand } from "./platform"
+import { removeDirectoryCommand, tempDirectoryCommand } from "./platform"
 import {
   base64Command,
   CLAUDE_PLAYER,
@@ -156,6 +157,11 @@ export const register: Register = (on, options) => {
   let publishReading = (_id: string | null) => {}
   // Set by session.start: writes the published state again after /clear, resume or /branch reset it.
   let republishState = () => {}
+  // What the session is doing and what it waits on, as `session.state` last said; a module loads idle,
+  // and one loaded while the session is busy or waiting hears that again.
+  let activity: SessionActivity = { status: "idle" }
+  // Whether anything is being said, prepared or waiting for another session: the published speech is not idle.
+  let isSpeaking = false
   const track = (origin: Origin) => {
     const key = origin.step ?? 0
     unplayed.set(key, (unplayed.get(key) ?? 0) + 1)
@@ -438,6 +444,7 @@ export const register: Register = (on, options) => {
     let lastSpeech: SpeechState = { state: "idle", text: null }
     const publishSpeech = (speech: SpeechState) => {
       lastSpeech = speech
+      isSpeaking = speech.state !== "idle"
       const key = JSON.stringify(speech)
       if (key === shownSpeech) return
       shownSpeech = key
@@ -554,13 +561,13 @@ export const register: Register = (on, options) => {
           }
           const isFallback = await render(sentence, file, synthesisProcess, failed)
           if (!isCurrent()) {
-            await $.process.run(removeFilesCommand([file], isWindows))
+            await removeFiles($, [file])
             continue
           }
           // Done while the clip before plays; an untrimmed clip still plays.
           await runProcess($, synthesisProcess, prepareAudioCommand(file, player, isWindows), undefined, 30_000).catch(() => undefined)
           if (!isCurrent()) {
-            await $.process.run(removeFilesCommand([file, `${file}.t.wav`], isWindows))
+            await removeFiles($, [file, `${file}.t.wav`])
             continue
           }
           // A notice the fallback read is kept for this time only: the engine may be back next time.
@@ -569,7 +576,7 @@ export const register: Register = (on, options) => {
           queueClip({ text: sentence.text, file, generation: clipGeneration, step, priority, seq, isCached })
           isHandedOff = true
         } catch (error) {
-          await $.process.run(removeFilesCommand([file], isWindows))
+          await removeFiles($, [file])
           if (isCurrent()) reportError(error)
         } finally {
           synthesizing = undefined
@@ -821,7 +828,7 @@ export const register: Register = (on, options) => {
         }
         ahead.delete(clip)
         clip.source?.finish()
-        // Published before the files are removed, which can take seconds (PowerShell on Windows).
+        // Published before the files are removed.
         // Counted by speech, not by response: one response's sentences share a key.
         // A clip given way to (not one a stop dropped) leaves the answer that replaces it being synthesized.
         if (clip.generation === generation) {
@@ -831,7 +838,7 @@ export const register: Register = (on, options) => {
         // A clip read from its file after all may have been stopped while trimmed.
         const files = [`${clip.file}.v.wav`, ...(clip.source === undefined ? [] : [`${clip.file}.t.wav`])]
         if (clip.isCached !== true) files.push(clip.file)
-        await $.process.run(removeFilesCommand(files, isWindows))
+        await removeFiles($, files)
         settle(clip)
       }
     })()
@@ -1083,6 +1090,15 @@ export const register: Register = (on, options) => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
+  // Esc at the prompt stops the reading once Claude is done. While it works, Esc interrupts it as ever,
+  // and the aborted turn stops the reading (turn.complete).
+  on("ui.key", { component: "Prompt", key: "escape" }, ($, e, next) => {
+    if (!isEscapeForSpeech(e, { isOn: isEnabled && config.stopOnEscape, isSpeaking, activity })) return next(e)
+    // Taken at once, as a key unanswered in 50 ms goes on; what was queued is cleaned up after.
+    void stop()
+    return {}
+  })
+
   // Asks the model to write what reads well aloud, and a summary to read in its place; notify mode reads none of its text.
   on("prompt.compose", async ($, e, next) => {
     const composed = await next(e)
@@ -1199,6 +1215,19 @@ export const register: Register = (on, options) => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
+  // A wait no hook above announces (a sandboxed command asking for the network, a teammate's request, ...)
+  // cuts off the reading and is announced, once as it starts: the same state heard again says nothing.
+  on("session.state", async ($, e, next) => {
+    const isNewWait = e.status === "waiting" && (activity.status !== "waiting" || activity.waitingFor !== e.waitingFor)
+    activity = { status: e.status, waitingFor: e.waitingFor }
+    const notice = isNewWait ? waitingNotice(e.waitingFor, config.notices) : undefined
+    if (isEnabled && notice !== undefined && notice !== "") {
+      await stop()
+      queueNotice(notice)
+    }
+    return next(e)
+  })
+
   // Speaks the main loop's text as it streams; thinking, tool calls and subagents stay silent.
   on("turn.step", async function* ($, e, next) {
     const stream = next(e)
@@ -1241,6 +1270,20 @@ export const register: Register = (on, options) => {
     }
     return stream.result
   })
+}
+
+/**
+ * Removes files through Claude Code, with no command run for them; a file already gone, or never written
+ * (a clip's trimmed or louder copy), is no error. The directory holding them is removed by a command.
+ */
+async function removeFiles($: EngineInterface, files: string[]) {
+  await Promise.all(
+    files.map(file =>
+      $.fs.remove(file).catch((error: unknown) => {
+        if (!/ENOENT/.test(String(error))) $.ui.log(`tts: could not remove ${file}: ${String(error)}`, { to: "debug" })
+      }),
+    ),
+  )
 }
 
 /** Creates a temporary directory, removing the previous module's files after a reload. */

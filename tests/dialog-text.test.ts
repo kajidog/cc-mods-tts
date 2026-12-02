@@ -1,6 +1,6 @@
 import { expect, test } from "claude-code/testing"
 
-import { dialogSpeech as speechWith } from "../hooks/dialog-text"
+import { dialogSpeech as speechWith, waitingNotice } from "../hooks/dialog-text"
 
 const notices = {
   done: "",
@@ -11,6 +11,10 @@ const notices = {
   plan: "",
   command: "コマンドの確認をお願いします。",
   tool: "ツールの許可をお願いします。",
+  sandbox: "ネットワークの許可をお願いします。",
+  teammate: "チームのエージェントが許可を待っています。",
+  goal: "ゴールの確認をお願いします。",
+  input: "入力をお願いします。",
   cut: "",
   code: "",
   table: "",
@@ -43,4 +47,18 @@ test("empty notices also silence the question and command description", async ()
   const muted = { ...notices, question: "", command: "" }
   expect(speechWith("AskUserQuestion", { questions: [{ question: "聞こえますか？" }] }, muted)).toEqual({ notice: "", detail: [] })
   expect(speechWith("Bash", { description: "説明です。" }, muted)).toEqual({ notice: "", detail: [] })
+})
+
+test("names each wait no dialog notice covers by its own notice", async () => {
+  expect(waitingNotice("sandbox request", notices)).toBe("ネットワークの許可をお願いします。")
+  expect(waitingNotice("worker request", notices)).toBe("チームのエージェントが許可を待っています。")
+  expect(waitingNotice("goal proposal", notices)).toBe("ゴールの確認をお願いします。")
+  expect(waitingNotice("input needed", notices)).toBe("入力をお願いします。")
+})
+
+test("leaves a permission prompt to its tool's notice, and a dialog or an unknown wait unannounced", async () => {
+  expect(waitingNotice("permission prompt", notices)).toBeUndefined()
+  expect(waitingNotice("dialog open", notices)).toBeUndefined()
+  expect(waitingNotice("something new", notices)).toBeUndefined()
+  expect(waitingNotice(undefined, notices)).toBeUndefined()
 })
