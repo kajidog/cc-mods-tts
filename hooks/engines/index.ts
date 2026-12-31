@@ -4,6 +4,7 @@ import { irodori } from "./irodori"
 import { voicevox } from "./voicevox"
 
 export type { Engine, LoadedEngine, Step } from "./engine"
+export { UnsetError } from "./engine"
 
 /** Every engine by the name `/tts engine` and the `engine` setting take. */
 export const ENGINES = { voicevox, irodori, command } satisfies Record<string, Engine>

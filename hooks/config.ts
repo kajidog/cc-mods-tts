@@ -96,3 +96,29 @@ export function toConfig(options: PluginOptions): TtsConfig {
     ) as Notices,
   }
 }
+
+/** Each engine's own settings: `/config` shows them while the engine reads or stands by. */
+export const ENGINE_SETTINGS: Record<EngineName, readonly string[]> = {
+  voicevox: ["voicevoxUrl", "voicevoxSpeaker", "voicevoxModelSpeakers"],
+  irodori: ["irodoriUrl", "irodoriVoice", "irodoriModelVoices"],
+  command: ["command"],
+}
+/** Said only in notify mode. */
+const NOTIFY_SETTINGS = ["noticeDone", "noticeError", "noticeRefusal"]
+/** What shapes a streamed or final answer, which notify mode reads none of. */
+const ANSWER_SETTINGS = ["summary", "modelPrompt", "maxCharsPerTurn", "noticeCut"]
+
+/**
+ * The settings that change nothing as `config` stands, with `pinned`, a directory's pin laid over it:
+ * the settings of an engine neither reads or stands by with, the notices or answer settings of
+ * another mode, and the wait for other sessions while playback is not shared.
+ */
+export function inertSettings(config: TtsConfig, pinned: TtsConfig = config): string[] {
+  const inUse = new Set([config, pinned].flatMap(each => [each.engine, ...(each.fallback === undefined ? [] : [each.fallback])]))
+  const { mode, sharePlayback } = config
+  return [
+    ...(Object.entries(ENGINE_SETTINGS) as [EngineName, readonly string[]][]).flatMap(([name, settings]) => (inUse.has(name) ? [] : settings)),
+    ...(mode === "notify" ? ANSWER_SETTINGS : NOTIFY_SETTINGS),
+    ...(sharePlayback ? [] : ["maxWaitSeconds"]),
+  ]
+}

@@ -58,6 +58,9 @@ export type LoadedEngine = {
   }
 }
 
+/** What a synthesis throws for a setting it needs that is unset: the engine is "unset", not "down". */
+export class UnsetError extends Error {}
+
 /** GETs `url` within a few seconds, failing on an error status. */
 export function curlProbe(url: string): string[] {
   return ["curl", "-sS", "--fail", "-m", "3", url]

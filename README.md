@@ -59,7 +59,7 @@ claude --plugin-dir ~/cc-mods-tts
 ### 読み込んだら
 
 1. [VOICEVOX](https://voicevox.hiroshiba.jp/) を起動しておく（インストール時の既定エンジン）
-2. `/tts engine` で voicevox が ● になっているか確認
+2. `/tts` で、エンジンが ● になっているか確認（○ ならやることが書いてあります）
 3. 声を変えたい場合は `/tts voice` で選ぶ（既定は「ずんだもん・ノーマル」）
 4. `/tts test` で鳴るか確認
 
@@ -81,12 +81,12 @@ claude --plugin-dir ~/cc-mods-tts
 
 ### OS 標準の音声を使う場合（engine=command）
 
-VOICEVOX などを入れなくても、OS に入っている音声で読めます。エンジンは VOICEVOX のままにして、OS の音声を予備にもできます。`TTS: Command` を設定し、`/config` の `TTS: Fallback engine` を `command` にしておくと、VOICEVOX が起動していないときや落ちたときでも、その文を OS の音声で読みます。VOICEVOX が戻れば、次の文からまた VOICEVOX で読みます。VOICEVOX が使えない間は、ステータス行に `⚠ tts: voicevox down` と出ます。エンジンは動いているのに読めなかったとき（プレイヤーが起動できないなど）は `⚠ tts: 失敗` と出ます。どちらも次に読めれば消え、トーストは出しません。
+VOICEVOX などを入れなくても、OS に入っている音声で読めます。エンジンは VOICEVOX のままにして、OS の音声を予備にもできます。`TTS: コマンド` を設定し、`/config` の `TTS: 予備のエンジン` を `command` にしておくと、VOICEVOX が起動していないときや落ちたときでも、その文を OS の音声で読みます。VOICEVOX が戻れば、次の文からまた VOICEVOX で読みます。VOICEVOX が使えない間は、ステータス行に `⚠ tts: voicevox 応答なし` と出ます（設定が足りないときは `⚠ tts: irodori 未設定`）。エンジンは動いているのに読めなかったとき（プレイヤーが起動できないなど）は `⚠ tts: 失敗` と出ます。どちらも次に読めれば消え、トーストは出しません。
 
 <details>
 <summary>macOS・Windows・Linux のコマンド例</summary>
 
-`/config` の `TTS: Command` に次のどれかを入れて、`/tts engine command` で切り替えます。コマンドは空白で区切って引数にするので、引数（パスを含む）に空白は入れられません。`{out}` は書き出す wav のパスに置き換わり、読む文は標準入力で渡ります。
+`/config` の `TTS: コマンド` に次のどれかを入れて、`/tts engine command` で切り替えます。コマンドは空白で区切って引数にするので、引数（パスを含む）に空白は入れられません。`{out}` は書き出す wav のパスに置き換わり、読む文は標準入力で渡ります。
 
 **macOS**（`say`。日本語の声 Kyoko がない場合は、システム設定 → アクセシビリティ → 読み上げコンテンツ で追加）
 
@@ -121,7 +121,7 @@ WSL から使う場合は、`{out}` が Linux のパスのまま渡るので、�
 espeak-ng -v ja --stdin -w {out}
 ```
 
-どれも `TTS: Speed` は効きません。速さは各コマンドのオプション（`say -r`、`espeak-ng -s` など）で変えてください。
+どれも `TTS: 速さ` は効きません。速さは各コマンドのオプション（`say -r`、`espeak-ng -s` など）で変えてください。
 
 </details>
 
@@ -144,24 +144,27 @@ B の場合は `--plugin-dir` を付けずに起動するか、`CLAUDE_CODE_PLUG
 
 | コマンド | 内容 |
 |---|---|
-| `/tts` | 状態表示（on/off・モード・エンジン・速度・音量） |
+| `/tts` | 今の状態（オン・オフ、読むもの、エンジンが応答するかと声、速さ・音量、再生コマンド）と、よく変える設定のコマンド。エンジンが応答しないときや設定が足りないときは、やることを書きます |
 | `/tts help` | コマンド一覧 |
-| `/tts config` | 設定の一覧と今の値 |
-| `/tts on` / `/tts off` | 有効・無効（`/config` の TTS: Enabled と同じ） |
+| `/tts config` | すべての設定と今の値。`/config` での名前とキーで並べ、今の設定では効かない項目は分けて出します |
+| `/tts on` / `/tts off` | 有効・無効（`/config` の `TTS: 読み上げ` と同じ） |
 | `/tts stop` | 合成・再生中の処理とキューを止め、そのターンの残りの返答も読まない。次のターンから再開 |
 | `/tts test [text]` | 通常の返答と同じ整形を通してテスト読み上げ |
 | `/tts replay` | 直前の最終回答を、文字数の上限なしで最初から読み直す |
 | `/tts replay select` | 最近の発言ブロック（ツール呼び出しやユーザーの発言で区切ったもの）を新しい順に一覧し、冒頭の文で選んで最初から読み直す |
 | `/tts mode [stream\|final\|notify]` | 読み上げモード切替。引数なしでモードを選ぶペインを開く |
 | `/tts summary [on\|off]` | 長い回答の要約だけ読むかどうか（下記）。引数なしで今の値を表示 |
-| `/tts engine [name]` | エンジン切替。引数なしで各エンジンが応答するか（ok / down / unset）を表示 |
+| `/tts engine [name]` | エンジン切替。引数なしで、各エンジンが応答するか（● / ○）を確かめて選ぶペインを開く。声などが足りないエンジンに切り替えると、やることを書きます |
 | `/tts voice [id]` | 引数なしで声を選ぶペインを開く（↑↓で移動、Enter で決定、Esc で閉じる）。id 指定で直接設定 |
 | `/tts model [name] [id]` | モデルごとの声（下記）。引数なしでモデルを選ぶペイン、name だけでそのモデルの声を選ぶペインを開く。id を `off` にするとやめる |
-| `/tts speed [n]` / `/tts volume [n]` | 速度・音量（1 が等倍）。引数なしで候補を選ぶペインを開く |
+| `/tts speed [n]` / `/tts volume [n]` | 速さ（0.1〜4）・音量（0〜4）。1 が等倍。引数なしで候補を選ぶペインを開く |
+| `/tts pin` / `/tts unpin` | このディレクトリのエンジンと声を固定する・やめる |
 
-回答が終わるたびに、その下に「▶ 読み上げ」ボタンの行を置きます。押すと、その回答を文字数の上限なしで最初から読み直します。その回答を読んでいる間は「■ 止める」に変わり、押すと止まります。行は画面だけのもので、Claude には渡りません。`--resume` で再開した会話には出ず、ボタンが使えるのは最新の50件までです。いらなければ `/config` の `TTS: Replay button under answers` をオフにしてください。
+`/tts ` のあとに文字を打つと、入力補完にサブコマンドが出ます。`/tts mode ` のあとなら `stream` / `final` / `notify`、`/tts voice ` のあとなら声（id の頭か、`ずんだ` のような名前の一部で絞れます）、`/tts model ` のあとならモデルの名前と声、というように値も出ます。今の値には「（今）」が付きます。コマンドの候補の説明には、今のオン・オフ・読むもの・エンジンが出ます。
 
-読み上げ中にプロンプトで Esc を押すと、読み上げを止めます。止めるのは Claude が何もしていないときだけで、Claude が動いている間の Esc はこれまで通り Claude を止めます（そのときも読み上げは止まります）。入力補完の候補が出ているときの Esc は、候補を閉じるだけです。ターミナルでだけ働きます。いらなければ `/config` の `TTS: Stop on Esc` をオフにしてください。
+回答が終わるたびに、その下に「▶ 読み上げ」ボタンの行を置きます。押すと、その回答を文字数の上限なしで最初から読み直します。その回答を読んでいる間は「■ 止める」に変わり、押すと止まります。行は画面だけのもので、Claude には渡りません。`--resume` で再開した会話には出ず、ボタンが使えるのは最新の50件までです。いらなければ `/config` の `TTS: 回答の下に読み直しボタン` をオフにしてください。
+
+読み上げ中にプロンプトで Esc を押すと、読み上げを止めます。止めるのは Claude が何もしていないときだけで、Claude が動いている間の Esc はこれまで通り Claude を止めます（そのときも読み上げは止まります）。入力補完の候補が出ているときの Esc は、候補を閉じるだけです。ターミナルでだけ働きます。いらなければ `/config` の `TTS: Esc で止める` をオフにしてください。
 
 声の候補が多い場合は64件ずつ表示します。`p` / `n`（Previous / Next）でページを切り替え、↑↓と Enter で選択できます。最初は現在の声があるページを開きます。
 
@@ -180,7 +183,7 @@ id は `/tts voice` の一覧と同じです（上は VOICEVOX の例）。`/tts
 - 名前はモデルの id の一部です。`opus` は `claude-opus-5-5` にも `claude-opus-5-6[1m]` にも合います。合う名前が複数あれば長い方を使うので、`opus=3, opus-5-6=9` なら Opus 5.6 だけ別の声にできます。大文字・小文字は区別しません。
 - どの名前にも合わないモデルは、`/tts voice` で選んだ声で読みます。`/tts model opus off` で Opus 専用の声をやめます。
 - 返答は、その返答を書いたモデルの声で読みます（フォールバックで別のモデルが答えた返答も、そのモデルの声）。通知・`/tts test`・`/tts replay`・別の Mod からの `$.tts.speak` は、今使っているモデルの声で読みます。`/model` で切り替えたら、次の通知から新しいモデルの声になります。回答の下の読み直しボタンは、その回答を書いたモデルの声で読みます。
-- 声はエンジンごとに別で、`/config` の `TTS: VOICEVOX speaker per model`（`voicevoxModelSpeakers`）と `TTS: Irodori voice per model`（`irodoriModelVoices`）に `opus=3, sonnet=2` の形で入ります。`/config` で直接書いてもかまいません。フォールバックのエンジンで読むときは、そのエンジンのモデルごとの声を使います。engine=command には声がないので使えません。
+- 声はエンジンごとに別で、`/config` の `TTS: VOICEVOX のモデルごとの声`（`voicevoxModelSpeakers`）と `TTS: Irodori のモデルごとの声`（`irodoriModelVoices`）に `opus=3, sonnet=2` の形で入ります。`/config` で直接書いてもかまいません。フォールバックのエンジンで読むときは、そのエンジンのモデルごとの声を使います。engine=command には声がないので使えません。
 - `/tts pin` でディレクトリに声を固定していても、モデルの声が優先です。
 
 ### 読み上げモード
@@ -193,7 +196,7 @@ id は `/tts voice` の一覧と同じです（上は VOICEVOX の例）。`/tts
 
 ### 要約だけ読む
 
-`/tts summary on`（`/config` の TTS: Read the summary only）にすると、Claude に「長い回答は1行目に `**要約**: …` で要約を書く」よう頼みます（stream / final モードのときだけシステムプロンプトに足します）。既定はオフです。最終回答が要約の行で始まっていれば、その1行だけ読み、残りは読みません。要約がなければ、これまで通り回答を読みます。
+`/tts summary on`（`/config` の `TTS: 要約だけ読む`）にすると、Claude に「長い回答は1行目に `**要約**: …` で要約を書く」よう頼みます（stream / final モードのときだけシステムプロンプトに足します）。既定はオフです。最終回答が要約の行で始まっていれば、その1行だけ読み、残りは読みません。要約がなければ、これまで通り回答を読みます。
 
 - 要約は画面にもそのまま出ます。読み上げ専用の隠しテキストではないので、表示が崩れたり余計なトークンを使ったりしません。
 - 判定するのは回答の1行目だけです。`**要約**:`・`**要約:**`・`Summary:`・`TL;DR:` を目印にします。
@@ -203,7 +206,7 @@ id は `/tts voice` の一覧と同じです（上は VOICEVOX の例）。`/tts
 
 どのモードでも、以下の操作待ちのダイアログが出たら読み上げを止めて通知します:
 
-| ダイアログ | 読む文（既定。`/config` の TTS notice で変えられる） |
+| ダイアログ | 読む文（既定。`/config` の `TTS 通知:` で変えられる） |
 |---|---|
 | 質問（AskUserQuestion） | 1件: 質問があります。＋質問文 / 複数: 質問が3件あります。 |
 | プランの承認（ExitPlanMode） | プランの確認をお願いします。 |
@@ -218,7 +221,7 @@ id は `/tts voice` の一覧と同じです（上は VOICEVOX の例）。`/tts
 
 ### 複数のセッション
 
-同じマシンで複数のセッションが読み上げても、音声は重ならず順番に再生します。設定はいりません。`/config` の `TTS: Take turns with other sessions` をオフにすると、待たずにすぐ再生します。
+同じマシンで複数のセッションが読み上げても、音声は重ならず順番に再生します。設定はいりません。`/config` の `TTS: ほかのセッションと順番に読む` をオフにすると、待たずにすぐ再生します。
 
 <details>
 <summary>順番の決まり方</summary>
@@ -238,58 +241,69 @@ id は `/tts voice` の一覧と同じです（上は VOICEVOX の例）。`/tts
 - **停止:** 合成のリクエストも中断します。ただし TTS サーバーが切断後も計算を続ける場合は、終わるまで次の合成が待たされることがあります。
 - **語尾の途切れ:** `ffplay` / `powershell` では、無音を除いた WAV の後ろに0.2秒の無音を足します。`ffmpeg` が必要で、ない場合は元の音声をそのまま再生します。
 - **ストリーミング再生:** VOICEVOX 0.26 以降では、何も再生していないときの文を、合成しながら再生します（長い文ほど早く喋り始めます）。続く文はその間にファイルへ合成します。`ffplay` と `ffmpeg` がある Linux・macOS・WSL で使い、設定はいりません。ストリーミングに対応していないエンジン（0.25 以前など）では一度だけ試して、以降はファイルで合成します。ストリーミングでは文末の長い無音は削りません。
-- **Claude Code に再生させる（`player: claude`）:** 再生コマンドを使わず、Claude Code の音声再生（`$.audio.play`）に WAV を渡します。音量は 0〜4 の範囲で効きます。Claude Code の説明では、macOS では afplay で再生し、Linux・Windows のターミナルでは再生手段がなく何も鳴りません。ストリーミング再生は使わず、毎回ファイルに合成します。`auto` では選ばれないので、使うときは `/config` の `TTS: Player` を `claude` にしてください。
-- **WSL のノイズ:** `ffplay` は WSLg を経由するため、「ジリジリ」とノイズが混じることがあります。`/config` の `TTS: Player` を `powershell` にすると改善します（文と文の間は少し空きます）。
+- **Claude Code に再生させる（`player: claude`）:** 再生コマンドを使わず、Claude Code の音声再生（`$.audio.play`）に WAV を渡します。音量は 0〜4 の範囲で効きます。Claude Code の説明では、macOS では afplay で再生し、Linux・Windows のターミナルでは再生手段がなく何も鳴りません。ストリーミング再生は使わず、毎回ファイルに合成します。`auto` では選ばれないので、使うときは `/config` の `TTS: 再生コマンド` を `claude` にしてください。
+- **WSL のノイズ:** `ffplay` は WSLg を経由するため、「ジリジリ」とノイズが混じることがあります。`/config` の `TTS: 再生コマンド` を `powershell` にすると改善します（文と文の間は少し空きます）。
 
 </details>
 
 ## 設定
 
-設定はすべて `/config` の tts にまとめてます。項目名はどれも `TTS:` / `TTS notice:` で始まります。
+設定はすべて `/config` の tts にまとめてます（`/config` で `tts` と入力すると絞り込めます）。項目名はどれも `TTS:` / `TTS 通知:` で始まります。`/config tts.speed=1.2` のように、キーを指定して変えることもできます。`/tts config` で、すべての設定と今の値を一覧できます。
+
+`/config` には、今の設定では効かない項目を出しません。
+
+- 使っていないエンジンの設定（エンジンにも予備のエンジンにもしていないもの）。エンジンを切り替えると出ます（`/config` を開いたまま切り替えたときは、開き直してください）。`/tts pin` でこのディレクトリだけ別のエンジンにしている場合は、そのエンジンの設定も出します
+- notify モードでないときの `TTS 通知: 完了` / `エラー` / `応答の拒否`
+- notify モードのときの `TTS: 要約だけ読む` / `TTS: 1回の応答で読む最大文字数` / `TTS: Claude への指示` / `TTS 通知: 省略`
+- `TTS: ほかのセッションと順番に読む` がオフのときの `TTS: ほかのセッションを待つ最大秒数`
+
+出していない項目も、`/tts config` には値と一緒に出ます。`/config tts.<キー>=<値>` や `/tts voice` などのコマンドでは、そのまま変えられます。
 
 <details>
-<summary>設定一覧</summary>
+<summary>設定一覧（`/config` に並ぶ順）</summary>
 
 | 項目（キー） | 内容 | 既定 |
 |---|---|---|
-| TTS: Enabled（`enabled`） | 読み上げる / 読み上げない | true |
-| TTS: Read mode（`mode`） | `stream` / `final` / `notify`（上記） | stream |
-| TTS: Engine（`engine`） | `voicevox` / `irodori` / `command` | voicevox |
-| TTS: Fallback engine（`fallback`） | メインのエンジンが失敗した文（サーバー停止・未設定など）を読むエンジン。メインが使えない間は、ステータス行に `⚠ tts: voicevox down` のように出る | none |
-| TTS: Speed（`speed`） | 速度。エンジン側で合成時にかける（Irodori は 0.25〜4、VOICEVOX は speedScale）。command では無視 | 1.1 |
-| TTS: Volume（`volume`） | 音量。再生時にかけるのでどのエンジンでも効く。ffplay / paplay / afplay は再生コマンドで、aplay / powershell は ffmpeg があれば再生前に変える | 1 |
-| TTS: Player（`player`） | 再生コマンド。`auto` は Windows ネイティブでは ffplay → powershell.exe、それ以外では ffplay → paplay → aplay → afplay → powershell.exe の順に最初に見つかったもの。`claude` は Claude Code に再生させる（上記） | auto |
-| TTS: Max characters per response（`maxCharsPerTurn`） | 1回の応答で読む最大文字数。超えたら「途中を省略します。」と言って残りを飛ばし、応答の最後の1文だけ読む。0 で無制限 | 600 |
-| TTS: Take turns with other sessions（`sharePlayback`） | 複数のセッションが読み上げるとき、1つずつ順番に再生する。オフにすると各セッションがすぐに再生する（音声が重なることがある） | オン |
-| TTS: Max wait for other sessions（`maxWaitSeconds`） | ほかのセッションが読み上げている間、ツール前の発言を待たせる最大秒数。超えたら捨てる。通知と最終回答は常に待って読む。0 で無制限 | 60 |
-| TTS: Stop on new prompt（`interruptOnPrompt`） | プロンプト送信で読み上げを止める | true |
-| TTS: Stop on Esc（`stopOnEscape`） | Claude が何もしていないとき、プロンプトでの Esc で読み上げを止める（上記） | true |
-| TTS: Replay button under answers（`replayButton`） | 回答の下に、読み直す・止めるボタンの行を置く | true |
-| TTS: Prompt for the model（`modelPrompt`） | 読み上げ中（stream / final モード）に Claude のシステムプロンプトへ足す文。説明・進捗報告は原則日本語にし、コード・引用・ユーザーの言語指定は保持する。空にすると何も足さない | 応答は音声で読み上げられています。説明やツール呼び出しの合間の進捗報告は原則として日本語で書いてください。ただし、コード・識別子・引用はそのまま保持し、ユーザーが指定した言語を優先してください。 |
-| TTS: Read the summary only（`summary`） | 長い回答の1行目に要約を書くよう Claude に頼み、要約があればそれだけ読む（stream / final モード）。`/tts summary on` / `off` と同じ | false |
-| TTS: Irodori URL（`irodoriUrl`） | Irodori-TTS の URL | `http://localhost:8088` |
-| TTS: Irodori voice（`irodoriVoice`） | Irodori の声（`/tts voice` で選べる） | （未設定） |
-| TTS: Irodori voice per model（`irodoriModelVoices`） | モデルごとの Irodori の声。`opus=a, sonnet=b` の形（`/tts model` で選べる。上記） | （未設定） |
-| TTS: VOICEVOX URL（`voicevoxUrl`） | VOICEVOX 互換エンジンの URL（AivisSpeech は `http://localhost:10101`） | `http://localhost:50021` |
-| TTS: VOICEVOX speaker（`voicevoxSpeaker`） | VOICEVOX のスタイル id（`/tts voice` で選べる） | 3 |
-| TTS: VOICEVOX speaker per model（`voicevoxModelSpeakers`） | モデルごとの VOICEVOX のスタイル id。`opus=3, sonnet=2` の形（`/tts model` で選べる。上記） | （未設定） |
-| TTS: Command（`command`） | engine=command のときのコマンド。空白区切り、`{out}` が書き出す wav のパスに置き換わり、本文は標準入力で渡る | （未設定） |
-| TTS notice: done / error / refusal（`noticeDone` / `noticeError` / `noticeRefusal`） | notify モードでターン終了時に言う文 | 完了しました。/ エラーで止まりました。/ 応答できませんでした。 |
-| TTS notice: question（`noticeQuestion`） | 質問が1件出たとき、質問文の前に言う文 | 質問があります。 |
-| TTS notice: questions（`noticeQuestions`） | 質問が複数出たときに言う文。`{n}` が件数になる | 質問が{n}件あります。 |
-| TTS notice: plan（`noticePlan`） | プランの承認待ちで言う文 | プランの確認をお願いします。 |
-| TTS notice: command（`noticeCommand`） | Bash の許可ダイアログで、コマンドの説明の前に言う文 | コマンドの確認をお願いします。 |
-| TTS notice: tool（`noticeTool`） | その他のツールの許可ダイアログで言う文 | ツールの許可をお願いします。 |
-| TTS notice: sandbox（`noticeSandbox`） | サンドボックス内のコマンドがネットワークの許可を待つときに言う文 | ネットワークの許可をお願いします。 |
-| TTS notice: teammate（`noticeTeammate`） | チームのエージェントが許可を待つときに言う文 | チームのエージェントが許可を待っています。 |
-| TTS notice: goal（`noticeGoal`） | Claude がセッションのゴールを提案したときに言う文 | ゴールの確認をお願いします。 |
-| TTS notice: input（`noticeInput`） | MCP サーバーなどが入力を待つときに言う文 | 入力をお願いします。 |
-| TTS notice: cut（`noticeCut`） | 文字数の上限で残りを飛ばすときに言う文。この後に応答の最後の1文を読む | 途中を省略します。 |
-| TTS notice: code（`noticeCode`） | コードブロックを飛ばすところで言う文（stream / final モード） | コードは省略します。 |
-| TTS notice: table（`noticeTable`） | 表を飛ばすところで言う文（stream / final モード） | 表は省略します。 |
-| TTS notice: quote（`noticeQuote`） | 引用の最初の文の前につなげて言う文（stream / final モード） | 引用、 |
+| TTS: 読み上げ（`enabled`） | 読み上げる / 読み上げない | オン |
+| TTS: 読むもの（`mode`） | `stream` / `final` / `notify`（上記） | stream |
+| TTS: 要約だけ読む（`summary`） | 長い回答の1行目に要約を書くよう Claude に頼み、要約があればそれだけ読む（stream / final モード）。`/tts summary on` / `off` と同じ | オフ |
+| TTS: 1回の応答で読む最大文字数（`maxCharsPerTurn`） | 超えたら「途中を省略します。」と言って残りを飛ばし、応答の最後の1文だけ読む。0 で無制限（0 以上） | 600 |
+| TTS: エンジン（`engine`） | `voicevox` / `irodori` / `command` | voicevox |
+| TTS: 速さ（`speed`） | 速さ（0.1〜4）。エンジン側で合成時にかける（Irodori は 0.25〜4、VOICEVOX は speedScale）。command では効かない | 1.1 |
+| TTS: 音量（`volume`） | 音量（0〜4）。再生時にかけるのでどのエンジンでも効く。ffplay / paplay / afplay は再生コマンドで、aplay / powershell は ffmpeg があれば再生前に変える | 1 |
+| TTS: VOICEVOX の URL（`voicevoxUrl`） | VOICEVOX 互換エンジンの URL（AivisSpeech は `http://localhost:10101`） | `http://localhost:50021` |
+| TTS: VOICEVOX の声（`voicevoxSpeaker`） | VOICEVOX のスタイル id（`/tts voice` で選べる） | 3 |
+| TTS: VOICEVOX のモデルごとの声（`voicevoxModelSpeakers`） | モデルごとの VOICEVOX のスタイル id。`opus=3, sonnet=2` の形（`/tts model` で選べる。上記） | （未設定） |
+| TTS: Irodori の URL（`irodoriUrl`） | Irodori-TTS の URL | `http://localhost:8088` |
+| TTS: Irodori の声（`irodoriVoice`） | Irodori の声（`/tts voice` で選べる） | （未設定） |
+| TTS: Irodori のモデルごとの声（`irodoriModelVoices`） | モデルごとの Irodori の声。`opus=a, sonnet=b` の形（`/tts model` で選べる。上記） | （未設定） |
+| TTS: コマンド（`command`） | engine=command のときのコマンド。空白区切り、`{out}` が書き出す wav のパスに置き換わり、本文は標準入力で渡る | （未設定） |
+| TTS: 予備のエンジン（`fallback`） | メインのエンジンが失敗した文（サーバー停止・未設定など）を読むエンジン。メインが使えない間は、ステータス行に `⚠ tts: voicevox 応答なし` のように出る | none |
+| TTS: 再生コマンド（`player`） | `auto` は Windows ネイティブでは ffplay → powershell.exe、それ以外では ffplay → paplay → aplay → afplay → powershell.exe の順に最初に見つかったもの。`claude` は Claude Code に再生させる（上記） | auto |
+| TTS: プロンプトを送ったら止める（`interruptOnPrompt`） | プロンプト送信で読み上げを止める | オン |
+| TTS: Esc で止める（`stopOnEscape`） | Claude が何もしていないとき、プロンプトでの Esc で読み上げを止める（上記） | オン |
+| TTS: 回答の下に読み直しボタン（`replayButton`） | 回答の下に、読み直す・止めるボタンの行を置く | オン |
+| TTS: ほかのセッションと順番に読む（`sharePlayback`） | 複数のセッションが読み上げるとき、1つずつ順番に再生する。オフにすると各セッションがすぐに再生する（音声が重なることがある） | オン |
+| TTS: ほかのセッションを待つ最大秒数（`maxWaitSeconds`） | ほかのセッションが読み上げている間、ツール前の発言を待たせる最大秒数。超えたら捨てる。通知と最終回答は常に待って読む。0 で無制限（0 以上） | 60 |
+| TTS: Claude への指示（`modelPrompt`） | 読み上げ中（stream / final モード）に Claude のシステムプロンプトへ足す文。説明・進捗報告は原則日本語にし、コード・引用・ユーザーの言語指定は保持する。空にすると何も足さない | 応答は音声で読み上げられています。説明やツール呼び出しの合間の進捗報告は原則として日本語で書いてください。ただし、コード・識別子・引用はそのまま保持し、ユーザーが指定した言語を優先してください。 |
+| TTS 通知: 完了 / エラー / 応答の拒否（`noticeDone` / `noticeError` / `noticeRefusal`） | notify モードでターン終了時に言う文 | 完了しました。/ エラーで止まりました。/ 応答できませんでした。 |
+| TTS 通知: 質問（`noticeQuestion`） | 質問が1件出たとき、質問文の前に言う文 | 質問があります。 |
+| TTS 通知: 複数の質問（`noticeQuestions`） | 質問が複数出たときに言う文。`{n}` が件数になる | 質問が{n}件あります。 |
+| TTS 通知: プラン（`noticePlan`） | プランの承認待ちで言う文 | プランの確認をお願いします。 |
+| TTS 通知: コマンドの許可（`noticeCommand`） | Bash の許可ダイアログで、コマンドの説明の前に言う文 | コマンドの確認をお願いします。 |
+| TTS 通知: ツールの許可（`noticeTool`） | その他のツールの許可ダイアログで言う文 | ツールの許可をお願いします。 |
+| TTS 通知: ネットワークの許可（`noticeSandbox`） | サンドボックス内のコマンドがネットワークの許可を待つときに言う文 | ネットワークの許可をお願いします。 |
+| TTS 通知: チームのエージェント（`noticeTeammate`） | チームのエージェントが許可を待つときに言う文 | チームのエージェントが許可を待っています。 |
+| TTS 通知: ゴール（`noticeGoal`） | Claude がセッションのゴールを提案したときに言う文 | ゴールの確認をお願いします。 |
+| TTS 通知: 入力（`noticeInput`） | MCP サーバーなどが入力を待つときに言う文 | 入力をお願いします。 |
+| TTS 通知: 省略（`noticeCut`） | 文字数の上限で残りを飛ばすときに言う文。この後に応答の最後の1文を読む | 途中を省略します。 |
+| TTS 通知: コード（`noticeCode`） | コードブロックを飛ばすところで言う文 | コードは省略します。 |
+| TTS 通知: 表（`noticeTable`） | 表を飛ばすところで言う文 | 表は省略します。 |
+| TTS 通知: 引用（`noticeQuote`） | 引用の最初の文の前につなげて言う文 | 引用、 |
 
 </details>
+
+範囲のある数値（速さ・音量・最大文字数・最大秒数）は、範囲の外の値を `/config` で受け付けません。手で `settings.json` に範囲の外の値を書くと、Mod が読み込まれなくなるので注意してください。
 
 通知の文はどれも空にするとその通知の読み上げをスキップできます（注：スキップしても既存の再生は止まります。sandbox / teammate / goal / input を空にした場合は、止めずに読み続けます）。  
 質問やコマンドの通知を空にした場合は、質問文・コマンドの説明も読みません。
@@ -329,7 +343,8 @@ API は early access のため、Claude Code の更新で変わることがあ�
 
 1. `hooks/engines/<name>.ts` に `Engine`（`engine.ts` の型）を書く。`load(options, isWindows)` で自分の設定を読み、`synthesis(text, out)` で wav を `out` に書くコマンド列を返す。声の一覧があれば `voices` も。合成しながら WAV を標準出力に書けるなら `stream(text)` も（WAV 以外を返すと、その文は `synthesis` で読み直す）
 2. `hooks/engines/index.ts` の `ENGINES` に足す
-3. `.claude-plugin/plugin.json` の `userConfig.engine.options` に名前を足し、そのエンジンの設定項目を追加する
+3. `.claude-plugin/plugin.json` の `userConfig.engine.options` と `userConfig.fallback.options` に名前を足し、そのエンジンの設定項目を追加する
+4. `hooks/config.ts` の `ENGINE_SETTINGS` に、そのエンジンの設定項目のキーを足す（使っていないときに `/config` から隠すため）
 
 
 ### 状態を別の Mod で表示する

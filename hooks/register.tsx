@@ -4,7 +4,8 @@ import type { EngineInterface, Register, SessionState as SessionActivity } from 
 import type { AnswerRow, AnswerRows, EngineState, Picker, PickerOption, Setting, SpeechState, Tts } from "../types"
 
 import { Channel } from "./channel"
-import { type Notices, type ReadMode, type TtsConfig, toConfig } from "./config"
+import { ARGUMENT_HINT, type CompletionFacts, completeTts, HELP, ttsArguments } from "./commands"
+import { inertSettings, type Notices, type ReadMode, toConfig } from "./config"
 import { DIALOG_TOOLS, dialogSpeech, waitingNotice } from "./dialog-text"
 import { isEscapeForSpeech } from "./escape"
 import {
@@ -20,7 +21,7 @@ import {
   releaseCommand,
   STREAM_PRIORITY,
 } from "./floor"
-import { type EngineName, ENGINES, type LoadedEngine, type Step } from "./engines"
+import { type EngineName, ENGINES, type LoadedEngine, type Step, UnsetError } from "./engines"
 import { formatModelVoices, MODEL_FAMILIES, modelNameOf, toModelName, voiceOfModel } from "./model-voices"
 import { type Pin, PINS_KEY, type Pins, pinnedOptions, toPins } from "./pins"
 import { lastAnswer, replayBlocks, replayOptions } from "./replay"
@@ -39,28 +40,41 @@ import {
   streamPlayCommand,
 } from "./player"
 import { SpeechProcess } from "./process"
-import { type Change, DEFAULT_VOICE, MODE_LABELS, MODES, optionLine, planChange, planModelVoice, SPEEDS, VOLUMES } from "./settings"
+import {
+  BAD_MODEL_NAME,
+  type Change,
+  DEFAULT_VOICE,
+  DEFAULT_VOICE_LABEL,
+  MODE_LABELS,
+  MODES,
+  noVoices,
+  optionLine,
+  planChange,
+  planModelVoice,
+  scaleChoices,
+  SETTING_LABELS,
+} from "./settings"
+import {
+  CHECK_WORDS,
+  configText,
+  type EngineCheck,
+  type EngineFacts,
+  engineLine,
+  onOff,
+  type SettingRow,
+  statusText,
+  voiceText,
+} from "./status"
 import { SUMMARY_PROMPT, SummaryFilter, summaryOf } from "./summary"
 import { capLength, QUOTE_ENDED, QUOTED, SKIPPED_CODE, SKIPPED_TABLE, type Spoken, SpeechSplitter, toSentences } from "./speech-text"
 
-const HELP = [
-  "/tts                   state: on/off, mode, engine, speed, volume",
-  "/tts on | off          read replies aloud or not",
-  "/tts stop              stop speech and mute the rest of this turn",
-  "/tts test [text]       read a test sentence",
-  "/tts replay            read the last answer again, whole",
-  "/tts replay select     pick a recent block of the conversation and read it whole",
-  "/tts mode [name]       stream | final | notify; no name opens a picker",
-  "/tts summary [on|off]  read only the summary line a long answer opens with",
-  "/tts engine [name]     switch engines; no name checks whether each one answers",
-  "/tts voice [id]        pick a voice; no id opens a picker",
-  "/tts model [name] [id] a voice per model (opus, sonnet, ...), to hear which one speaks; id off removes it; no name opens a picker",
-  "/tts speed [n]         speech speed (1: as is, Irodori: 0.25–4); no value opens a picker",
-  "/tts volume [n]        playback volume (1: as is); no value opens a picker",
-  "/tts pin | unpin       keep this directory's engine and voice apart from the rest, or stop",
-  "/tts config            every setting and its value; change them in /config → tts",
-  "/tts help              this list",
-].join("\n")
+/** What the typeahead says of `/tts`; `state`, what is in effect, where known. */
+function describeTts(state?: string): string {
+  return `Claude の返答を読み上げる${state === undefined ? "" : `（今: ${state}）`}。/tts だけで状態と変え方の案内`
+}
+const DESCRIPTION = describeTts()
+/** How `/config` names this mod's settings: `tts.<field>`. */
+const CONFIG_PREFIX = "tts."
 /** Which notice notify mode says as a turn ends; an interrupted turn stays silent. */
 const TURN_NOTICES: Partial<Record<string, keyof Notices>> = { answer: "done", error: "error", refusal: "refusal" }
 const PICKER_PANE = "tts-picker"
@@ -232,8 +246,8 @@ export const register: Register = (on, options) => {
   // Set as session.end begins, before its teardown is awaited; cleared once /clear, resume or /branch brings a directory back.
   let isEnded = false
   let noticeCount = 0
-  // Set while the engine in use fails ("voicevox down"); shown beside playback until it reads again.
-  let engineIssue: string | undefined
+  // Set while the engine in use fails ("voicevox 応答なし"); shown beside playback until it reads again.
+  let engineIssue: Exclude<EngineCheck, "ok"> | undefined
   // Set by a sentence that could not be read; shown as "失敗" beneath an engine issue, cleared once a clip plays.
   let isFailed = false
   // The blocks `/tts replay select` last offered; a pick names one by its index.
@@ -253,6 +267,9 @@ export const register: Register = (on, options) => {
   // Refusals since the engine last streamed: one alone may be an error of the moment.
   let streamRefusals = { engine: undefined as LoadedEngine | undefined, count: 0 }
 
+  // Set by session.start: has the typeahead and `/config` ask again how `/tts` and the settings present.
+  let refreshDescriptions = () => {}
+
   /** Rebuilds the engines from the options with this directory's pin laid over them. */
   const applyPins = (stored: Pins) => {
     pins = stored
@@ -263,7 +280,11 @@ export const register: Register = (on, options) => {
     // Cached notices were spoken in the voice before.
     cachedNotices.clear()
     recheckEngine()
+    refreshDescriptions()
   }
+
+  // The voices of the engine in use as its listing gave them, for the completion and `/tts` to name; fetched once asked.
+  const voiceCache: VoiceCache = {}
 
   /** What saving `value` for `setting` changes, against the settings in effect here. */
   const changeOf = (setting: Setting, value: string) => planChange(setting, value, { options, config, engine, cwd, pin: pins[cwd] })
@@ -415,7 +436,7 @@ export const register: Register = (on, options) => {
     currentModel = (await $.session.model().catch(() => undefined)) ?? currentModel
     applyPins(toPins(await $.store.get(PINS_KEY)))
     player = config.player === "auto" ? (await $.process.run(findPlayerCommand(isWindows))).stdout.trim() || undefined : config.player
-    if (player === undefined) $.ui.toast("tts: no audio player found (ffplay, paplay, aplay, afplay, powershell.exe)")
+    if (player === undefined) $.ui.toast("tts: 再生コマンドが見つかりません（ffplay・paplay・aplay・afplay・powershell.exe）。/tts で確かめられます")
 
     directory = await prepareDirectory($, isWindows)
     const inheritedFloorName = await read($, floorId)
@@ -430,23 +451,22 @@ export const register: Register = (on, options) => {
     let engineNews = 0
     const noteEngine = (error?: unknown) => {
       engineNews += 1
-      const issue = error === undefined ? undefined : `${config.engine} ${/is not set/.test(String(error)) ? "unset" : "down"}`
-      showEngineIssue(issue)
-      if (issue === undefined) publishEngine("ok")
+      showEngineIssue(error === undefined ? undefined : error instanceof UnsetError ? "unset" : "down")
+      if (error === undefined) publishEngine("ok")
     }
-    // The status line shows only a failure; Claude Code draws it as "⚠ tts: voicevox down", or "⚠ tts: 失敗" with the engine up.
+    // The status line shows only a failure; Claude Code draws it as "⚠ tts: voicevox 応答なし", or "⚠ tts: 失敗" with the engine up.
     let shownStatus: string | undefined
     const showStatus = () => {
-      const status = engineIssue ?? (isFailed ? "失敗" : undefined)
+      const status = engineIssue !== undefined ? `${config.engine} ${CHECK_WORDS[engineIssue]}` : isFailed ? "失敗" : undefined
       if (status === shownStatus) return
       shownStatus = status
       $.ui.status(status)
     }
-    const showEngineIssue = (issue: string | undefined) => {
+    const showEngineIssue = (issue: Exclude<EngineCheck, "ok"> | undefined) => {
       if (issue === engineIssue) return showStatus()
       engineIssue = issue
       showStatus()
-      if (issue !== undefined) publishEngine(/unset$/.test(issue) ? "unset" : "down")
+      if (issue !== undefined) publishEngine(issue)
     }
     // Published one write after another: a slow write never lands after the one that followed it.
     let stateWrites = Promise.resolve()
@@ -878,7 +898,7 @@ export const register: Register = (on, options) => {
       void checkEngine($, checked, checkedVoice).then(state => {
         if (checked !== engine || news !== engineNews) return
         if (state === "ok") publishEngine("ok")
-        else showEngineIssue(`${config.engine} ${state}`)
+        else showEngineIssue(state)
       })
     }
     republishState = () => {
@@ -889,10 +909,18 @@ export const register: Register = (on, options) => {
     }
     recheckEngine()
 
+    // A pin changes what the description says and which engine's settings `/config` shows; a reload asks anew too.
+    refreshDescriptions = () => {
+      $.ui.invalidate("command.describe")
+      $.ui.invalidate("config.describe")
+    }
+    refreshDescriptions()
+
     await $.command.register({
       name: "tts",
-      description: "Read replies aloud: on, off, stop, test, replay, mode, summary, engine, voice, model, speed, volume, pin, unpin, config, help",
-      argumentHint: "[on|off|stop|test [text]|replay [select]|mode|summary [on|off]|engine|voice|speed|volume [value]|model [name] [id]|pin|unpin|config|help]",
+      // The state in effect is said by the command.describe hook.
+      description: DESCRIPTION,
+      argumentHint: ARGUMENT_HINT,
       // `/tts stop` has to land while a reply is still being read.
       immediate: true,
     })
@@ -921,66 +949,102 @@ export const register: Register = (on, options) => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
+  /** Every engine as this directory loads it: the one in use and the fallback as they are, the others from the options. */
+  const allEngines = () =>
+    (Object.keys(ENGINES) as EngineName[]).map(name => ({
+      name,
+      loaded:
+        name === config.engine
+          ? engine
+          : name === config.fallback && fallback !== undefined
+            ? fallback
+            : ENGINES[name].load(pinnedOptions(options, pins[cwd]), isWindows),
+    }))
+
+  /** A switch to engine `name`: the change, and the engine it loads, whose unset settings the answer names. */
+  const engineSwitch = (name: string): EngineSwitch => ({
+    change: changeOf("engine", name),
+    next: name in ENGINES ? ENGINES[name as EngineName].load(pinnedOptions(options, pins[cwd]), isWindows) : undefined,
+    applyPins,
+  })
+
+  /** What the typeahead offers after `/tts`, from the settings in effect; `voices` lists the engine's voices. */
+  const completionFacts = (voices: () => Promise<PickerOption[]>): CompletionFacts => ({
+    mode: config.mode,
+    summary: config.summary,
+    engine: config.engine,
+    engines: allEngines().map(({ name, loaded }) => ({ name, location: loaded.location })),
+    speed: String(options.speed),
+    volume: String(config.volume),
+    voice: engine.voices?.current,
+    voices,
+    models: [...new Set([...MODEL_FAMILIES, ...Object.keys(engine.voices?.byModel ?? {})])],
+    modelVoices: engine.voices?.byModel ?? {},
+  })
+
   on("command.run", { command: "tts" }, async ($, e) => {
     const [action = "", ...rest] = e.args.trim().split(/\s+/)
     switch (action) {
       case "on":
       case "off": {
-        if (action === "off") await stop()
-        const set = await $.config.set({ key: "tts.enabled", value: action === "on" })
-        return { text: "deny" in set && set.deny ? set.deny : action }
+        const isOn = action === "on"
+        if (!isOn) await stop()
+        if (isOn === isEnabled) return { text: `読み上げはもう${onOff(isOn)}です` }
+        const set = await $.config.set({ key: "tts.enabled", value: isOn })
+        return { text: "deny" in set && set.deny ? set.deny : `読み上げ: ${onOff(isEnabled)} → ${onOff(isOn)}` }
       }
       case "stop": {
         isTurnMuted = true
         await stop()
-        return { text: "stopped" }
+        return { text: "止めました（このターンの残りは読みません。次のターンからまた読みます）" }
       }
       case "test": {
         const text = e.args.trim().replace(/^test(?:\s+|$)/, "") || "読み上げのテストです。"
         const texts = toSentences(text)
-        if (texts.length === 0) return { text: "no text to read after formatting" }
+        if (texts.length === 0) return { text: "整えると読む文が残りませんでした（コード・表・URL は読みません）" }
         try {
           engine.synthesis(text, "probe.wav", voiceOf(engine, currentModel))
         } catch (error) {
-          if (fallback === undefined) return { text: error instanceof Error ? error.message : String(error) }
+          if (fallback === undefined) return { text: errorText(error) }
         }
         enqueue(texts)
-        return { text: `testing ${config.engine} (the first Irodori request loads the model and can take a while)` }
+        const slow = config.engine === "irodori" ? "（Irodori は最初の1回、モデルの読み込みに時間がかかります）" : ""
+        return { text: `${config.engine} で読みます${slow}` }
       }
       case "replay": {
         const messages = await $.session.messages()
         if (rest[0] !== "select") {
           const answer = lastAnswer(messages)
-          if (answer === undefined) return { text: "no answer to replay yet" }
+          if (answer === undefined) return { text: "まだ読み直す回答がありません" }
           await replay(answer)
-          return { text: "replaying the last answer" }
+          return { text: "最後の回答を読み直します" }
         }
         replayChoices = replayBlocks(messages)
         const picked = rest[1] === undefined ? undefined : replayChoices[Number(rest[1])]
         if (picked !== undefined) {
           await replay(picked)
-          return { text: `replaying block ${rest[1]}` }
+          return { text: `ブロック ${rest[1]} を読み直します` }
         }
         const options = replayOptions(replayChoices)
-        if (options.length === 0) return { text: "nothing to replay yet" }
-        if (await openPicker($, { action: "replay", title: "replay (newest first)", options, value: options[0]!.value })) {
-          return { text: "pick a block in the pane (Esc closes it)" }
+        if (options.length === 0) return { text: "まだ読み直すものがありません" }
+        if (await openPicker($, { action: "replay", title: "読み直すブロック（新しい順）", options, value: options[0]!.value })) {
+          return { text: pickHint("読み直すブロック") }
         }
-        return { text: ["recent blocks, newest first (/tts replay select <n>):", ...options.map(optionLine)].join("\n") }
+        return { text: ["最近のブロック（新しい順。/tts replay select <番号> で読み直します）:", ...options.map(optionLine)].join("\n") }
       }
       case "voice": {
         const { voices } = engine
-        if (voices === undefined) return { text: `engine=${config.engine} has no voices; set it up in /config` }
+        if (voices === undefined) return { text: noVoices(config.engine) }
         const voice = rest.join(" ")
         if (voice === "") {
-          const listed = await $.http.fetch(voices.url)
-          if (!listed.ok) return { text: `GET ${voices.url} failed with ${listed.status}` }
-          const options = voices.parse(listed.text)
-          const title = `${config.engine} voice`
-          if (await openPicker($, { action: "voice", title, options, value: voices.current })) {
-            return { text: "pick a voice in the pane (Esc closes it)" }
+          const listed = await fetchListing($, engine)
+          if ("error" in listed) return { text: listed.error }
+          voiceCache.listed = { engine, voices: Promise.resolve(listed.options) }
+          const title = `${config.engine} の声`
+          if (await openPicker($, { action: "voice", title, options: listed.options, value: voices.current })) {
+            return { text: pickHint("声") }
           }
-          return { text: [`${config.engine} voices (/tts voice <id>):`, ...options.map(optionLine)].join("\n") }
+          return { text: [`${title}（/tts voice <id> で選びます）:`, ...listed.options.map(optionLine)].join("\n") }
         }
         return { text: await commit($, changeOf("voice", voice), applyPins) }
       }
@@ -994,30 +1058,31 @@ export const register: Register = (on, options) => {
         const name = rest[0] as ReadMode | undefined
         if (name === undefined) {
           const options = MODES.map(mode => ({ value: mode, label: MODE_LABELS[mode] }))
-          if (await openPicker($, { action: "mode", title: "read mode", options, value: config.mode })) {
-            return { text: "pick a mode in the pane (Esc closes it)" }
+          if (await openPicker($, { action: "mode", title: SETTING_LABELS.mode, options, value: config.mode })) {
+            return { text: pickHint(SETTING_LABELS.mode) }
           }
-          return { text: `mode: ${config.mode} (${MODES.join(" | ")})` }
+          return { text: [`読むもの: ${config.mode}（/tts mode <名前> で切り替えます）`, ...MODES.map(mode => `  ${MODE_LABELS[mode]}`)].join("\n") }
         }
         return { text: await commit($, changeOf("mode", name), applyPins) }
       }
       case "summary": {
         const value = rest[0]
-        if (value === undefined) return { text: `summary: ${config.summary ? "on" : "off"} (/tts summary on | off)` }
-        if (value !== "on" && value !== "off") return { text: "summary is on or off" }
+        const label = "要約だけ読む"
+        if (value === undefined) return { text: `${label}: ${onOff(config.summary)}（/tts summary on | off）` }
+        if (value !== "on" && value !== "off") return { text: "summary の値は on か off です" }
         const set = await $.config.set({ key: "tts.summary", value: value === "on" })
-        return { text: "deny" in set && set.deny ? set.deny : `summary: ${config.summary ? "on" : "off"} → ${value}` }
+        return { text: "deny" in set && set.deny ? set.deny : `${label}: ${onOff(config.summary)} → ${onOff(value === "on")}` }
       }
       case "speed":
       case "volume": {
         const value = rest[0]
+        const label = SETTING_LABELS[action]
         if (value === undefined) {
           const current = String(action === "speed" ? options.speed : config.volume)
-          const choices = (action === "speed" ? SPEEDS : VOLUMES).map(each => ({ value: each, label: `× ${each}` }))
-          if (await openPicker($, { action: action, title: action, options: choices, value: current })) {
-            return { text: `pick a ${action} in the pane (Esc closes it)` }
+          if (await openPicker($, { action, title: label, options: scaleChoices(action, current), value: current })) {
+            return { text: pickHint(label) }
           }
-          return { text: `${action}: ${current}` }
+          return { text: `${label}: ×${current}（/tts ${action} <n> で変えます。1 が等倍）` }
         }
         return { text: await commit($, changeOf(action, value), applyPins) }
       }
@@ -1027,62 +1092,100 @@ export const register: Register = (on, options) => {
         await $.store.set(PINS_KEY, stored)
         applyPins(stored)
         return {
-          text: `pinned ${cwd}: ${config.engine} (${engine.voice})\nengine and voice changes here stay in this directory; /tts unpin undoes it`,
+          text: [
+            `このディレクトリ（${cwd}）のエンジンと声を固定しました: ${config.engine}（${voiceText({ engine })}）`,
+            "ここでのエンジンと声の変更は、このディレクトリだけに効きます。/tts unpin でやめます",
+          ].join("\n"),
         }
       }
       case "unpin": {
-        if (pins[cwd] === undefined) return { text: "this directory is not pinned" }
-        const before = `${config.engine} (${engine.voice})`
+        if (pins[cwd] === undefined) return { text: "このディレクトリは固定していません" }
+        const before = `${config.engine}（${voiceText({ engine })}）`
         const { [cwd]: _unpinned, ...stored } = toPins(await $.store.get(PINS_KEY))
         await $.store.set(PINS_KEY, stored)
         applyPins(stored)
-        return { text: `unpinned ${cwd}: ${before} → ${config.engine} (${engine.voice})` }
+        return { text: `固定をやめました（${cwd}）: ${before} → ${config.engine}（${voiceText({ engine })}）` }
       }
       case "engine": {
         const name = rest[0]
-        if (name === undefined) {
-          const names = Object.keys(ENGINES) as EngineName[]
-          const rows = await Promise.all(names.map(each => engineRow($, each, ENGINES[each].load(options, isWindows), config, currentModel)))
-          return { text: ["engines (● answers, ○ down or unset; /tts engine <name> switches):", ...rows].join("\n") }
+        if (name !== undefined) return { text: await switchEngine($, engineSwitch(name)) }
+        const engines = await Promise.all(
+          allEngines().map(({ name, loaded }) =>
+            engineFacts($, name, loaded, currentModel, loaded === engine ? listVoices($, voiceCache, engine) : fetchVoices($, loaded)),
+          ),
+        )
+        const role = (each: EngineName) => (each === config.engine ? "  ← 使用中" : each === config.fallback ? "  ← 予備" : "")
+        const options = engines.map(facts => ({ value: facts.name, label: `${engineLine(facts)}${role(facts.name)}` }))
+        if (await openPicker($, { action: "engine", title: "エンジン（● 応答あり、○ 応答なしか未設定）", options, value: config.engine })) {
+          return { text: pickHint("エンジン") }
         }
-        return { text: await commit($, changeOf("engine", name), applyPins) }
+        const lines = engines.map(facts => `  ${engineLine(facts)}${facts.check === "ok" ? `  ${facts.engine.location}` : ""}${role(facts.name)}`)
+        return { text: ["エンジン（● 応答あり、○ 応答なしか未設定。/tts engine <名前> で切り替えます）:", ...lines].join("\n") }
       }
       case "help":
         return { text: HELP }
       case "config": {
-        const width = Math.max(...Object.keys(options).map(key => key.length))
-        const rows = Object.entries(options).map(([key, value]) => `  ${key.padEnd(width)}  ${JSON.stringify(value)}`)
-        const pinned = pins[cwd] === undefined ? [] : [`engine and voice are pinned here: ${config.engine} (${engine.voice})`]
-        return { text: ["settings (change them in /config → tts):", ...rows, ...pinned].join("\n") }
+        const inert = new Set(inertSettings(toConfig(options), config))
+        const listed = await settingRows($)
+        const shown = (listed ?? Object.entries(options).map(([field, value]): SettingRow => ({ field, value }))).filter(row => !inert.has(row.field))
+        const hidden = [...inert].map((field): SettingRow => ({ field, value: options[field] }))
+        const pinned = pins[cwd] === undefined ? undefined : `${config.engine}（${voiceText({ engine })}）`
+        return { text: configText(shown, hidden, pinned) }
       }
       case "": {
-        const marks = await Promise.all([
-          answerMark($, engine, voiceOf(engine, currentModel)),
-          fallback && answerMark($, fallback, voiceOf(fallback, currentModel)),
+        const [main, standby] = await Promise.all([
+          engineFacts($, config.engine, engine, currentModel, listVoices($, voiceCache, engine)),
+          fallback === undefined || config.fallback === undefined
+            ? undefined
+            : engineFacts($, config.fallback, fallback, currentModel, fetchVoices($, fallback)),
         ])
         return {
-          text: [
-            `${isEnabled ? "on" : "off"} (mode: ${config.mode}, summary: ${config.summary ? "on" : "off"})`,
-            `engine: ${marks[0]} ${config.engine} (${engine.voice})${config.fallback ? `, fallback: ${marks[1]} ${config.fallback}` : ""}`,
-            ...modelVoiceLines(engine, currentModel),
-            `speed: ${options.speed}, volume: ${config.volume}`,
-            ...(pins[cwd] === undefined ? [] : [`engine and voice pinned to ${cwd} (/tts unpin)`]),
-            `player: ${player ?? "none"}`,
-            "/tts help lists the commands",
-          ].join("\n"),
+          text: statusText({
+            isEnabled,
+            config,
+            speed: String(options.speed),
+            engine: main,
+            fallback: standby,
+            modelVoices: modelVoicesText(engine, currentModel),
+            player,
+            isPinned: pins[cwd] !== undefined,
+          }),
         }
       }
       default:
-        return { text: `unknown: ${action}\n\n${HELP}` }
+        return { text: `知らないサブコマンドです: ${action}\n\n${HELP}` }
     }
   })
+
+  // `/tts ` and its values in the typeahead: the subcommands, then each one's values, the one in effect marked.
+  on("prompt.autocomplete", async ($, e, next) => {
+    const args = ttsArguments(e.text, e.start)
+    if (args === undefined) return next(e)
+    const facts = completionFacts(() => listVoices($, voiceCache, engine))
+    const [mine, below] = await Promise.all([completeTts(args, e.token, facts), next(e)])
+    return { suggestions: [...mine, ...below.suggestions] }
+  }).catch(($, e, next) => next(e))
+
+  // The typeahead says what is in effect beside the command's name.
+  on("command.describe", { command: "tts" }, async ($, e, next) => {
+    const described = await next(e)
+    return { ...described, description: describeTts(`${onOff(isEnabled)}・${config.mode}・${config.engine}`) }
+  }).catch(($, e, next) => next(e))
+
+  // `/config` leaves out the rows that change nothing as the settings stand: another engine's, another mode's.
+  on("config.describe", async ($, e, next) => {
+    const described = await next(e)
+    if (!e.key.startsWith(CONFIG_PREFIX)) return described
+    const field = e.key.slice(CONFIG_PREFIX.length)
+    return inertSettings(toConfig(options), config).includes(field) ? { ...described, isHidden: true } : described
+  }).catch(($, e, next) => next(e))
 
   // The picker a `/tts` command without a value opens: a pick saves the setting and closes the pane.
   on("ui.render", { component: "Pane", requestId: PICKER_PANE }, async ($, e) => {
     const shown = await read($, picker)
     if (e.surface === "mobile" || shown === null || shown.options.length === 0) {
       const { Text } = $.ui.resolve(e)
-      return <Text dimColor>{shown === null || shown.options.length === 0 ? "Nothing to pick." : shown.options.map(optionLine).join("\n")}</Text>
+      return <Text dimColor>{shown === null || shown.options.length === 0 ? "選べるものがありません。" : shown.options.map(optionLine).join("\n")}</Text>
     }
     const { Box, Text, Select, Button } = $.ui.resolve(e)
     const page = shown.page ?? Math.floor(Math.max(0, shown.options.findIndex(option => option.value === shown.value)) / PICKER_PAGE_SIZE)
@@ -1091,12 +1194,12 @@ export const register: Register = (on, options) => {
     const turnPage = (page: number) => update($, picker, () => ({ ...shown, page }))
     return (
       <Box flexDirection="column">
-        <Text dimColor>{`${shown.title}: ↑↓ move, Enter picks, Esc closes`}</Text>
+        <Text dimColor>{`${shown.title}: ↑↓ で移動、Enter で決定、Esc で閉じる`}</Text>
         {pages > 1 && (
           <Box>
-            {page > 0 && <Button key="previous-page" hotkey="p" onPress={() => turnPage(page - 1)}>Previous</Button>}
-            <Text dimColor>{` Page ${page + 1}/${pages} `}</Text>
-            {page + 1 < pages && <Button key="next-page" hotkey="n" onPress={() => turnPage(page + 1)}>Next</Button>}
+            {page > 0 && <Button key="previous-page" hotkey="p" onPress={() => turnPage(page - 1)}>前へ</Button>}
+            <Text dimColor>{` ${page + 1}/${pages} ページ `}</Text>
+            {page + 1 < pages && <Button key="next-page" hotkey="n" onPress={() => turnPage(page + 1)}>次へ</Button>}
           </Box>
         )}
         <Select
@@ -1108,8 +1211,12 @@ export const register: Register = (on, options) => {
             await $.ui.close({ id: PICKER_PANE })
             if (shown.action === "replay") {
               const text = replayChoices[Number(value)]
-              if (text === undefined) $.ui.toast("tts: that block is gone; run /tts replay select again")
+              if (text === undefined) $.ui.toast("tts: そのブロックはもうありません。/tts replay select で選び直してください")
               else await replay(text)
+              return
+            }
+            if (shown.action === "engine") {
+              $.ui.toast(`tts: ${await switchEngine($, engineSwitch(value))}`)
               return
             }
             // A model picked: its voices open next, in a pane of their own size.
@@ -1222,7 +1329,7 @@ export const register: Register = (on, options) => {
     const { Box, Text, Button } = $.ui.resolve(e)
     const isReading = reading === row.id
     const readAgain = async () => {
-      if (!isEnabled) return $.ui.toast("tts: off (/tts on)")
+      if (!isEnabled) return $.ui.toast("tts: 読み上げはオフです（/tts on でオンにします）")
       await replay(row.text, row.model)
       // Code or tables alone leave nothing to read.
       if (unplayed.size > 0) publishReading(row.id)
@@ -1401,27 +1508,100 @@ function voiceOf(engine: LoadedEngine, model: string | undefined): string | unde
   return voiceOfModel(engine.voices?.byModel ?? {}, model)
 }
 
+/** Where the voices of the engine in use are kept once listed: `listed` names the engine they are of. */
+type VoiceCache = { listed?: { engine: LoadedEngine; voices: Promise<PickerOption[]> } }
+
+/** The voices of `engine`, listed once per engine; none where it cannot list them now, asked again next time. */
+function listVoices($: EngineInterface, cache: VoiceCache, engine: LoadedEngine): Promise<PickerOption[]> {
+  if (cache.listed?.engine === engine) return cache.listed.voices
+  const voices = fetchVoices($, engine)
+  cache.listed = { engine, voices }
+  void voices.then(found => {
+    if (found.length === 0 && cache.listed?.voices === voices) cache.listed = undefined
+  })
+  return voices
+}
+
+/** An engine as `/tts` shows it: checked in the voice it reads `model` with, its voice named from `voices`. */
+async function engineFacts(
+  $: EngineInterface,
+  name: EngineName,
+  engine: LoadedEngine,
+  model: string | undefined,
+  voices: Promise<PickerOption[]>,
+): Promise<EngineFacts> {
+  const modelVoice = voiceOf(engine, model)
+  const [check, listed] = await Promise.all([checkEngine($, engine, modelVoice), voices])
+  const current = engine.voices?.current
+  return { name, engine, check, voiceLabel: listed.find(voice => voice.value === current)?.label, modelVoice }
+}
+
+/** A switch of engines, ready to save: the change, the engine it loads, and how a pin is applied. */
+type EngineSwitch = { change: Change; next: LoadedEngine | undefined; applyPins: (stored: Pins) => void }
+
+/** Saves a switch of engines, and says what the engine still needs before it can read. */
+async function switchEngine($: EngineInterface, { change, next, applyPins }: EngineSwitch): Promise<string> {
+  const saved = await commitChange($, change, applyPins)
+  if (!saved.isSaved || next === undefined) return saved.text
+  try {
+    next.synthesis("", "probe.wav")
+    return saved.text
+  } catch (error) {
+    return `${saved.text}\n${errorText(error)}`
+  }
+}
+
+/** What a pane opened for a pick says, while it waits. */
+function pickHint(what: string): string {
+  return `ペインで${what}を選んでください（Esc で閉じます）`
+}
+
+/** An error's message as a command answers it. */
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/** The voices an engine lists; none where it has none or cannot list them now. */
+async function fetchVoices($: EngineInterface, engine: LoadedEngine): Promise<PickerOption[]> {
+  const listed = await fetchListing($, engine)
+  return "error" in listed ? [] : listed.options
+}
+
+/** The voices an engine lists, or why they cannot be had now. */
+async function fetchListing($: EngineInterface, engine: LoadedEngine): Promise<{ options: PickerOption[] } | { error: string }> {
+  const { voices } = engine
+  if (voices === undefined) return { options: [] }
+  try {
+    const listed = await $.http.fetch(voices.url)
+    if (!listed.ok) return { error: `声の一覧を取れませんでした（GET ${voices.url}: ${listed.status}）` }
+    return { options: voices.parse(listed.text) }
+  } catch (error) {
+    return { error: `声の一覧を取れませんでした（GET ${voices.url}: ${errorText(error)}）。エンジンが起動しているか確かめてください` }
+  }
+}
+
 /**
  * Opens the models to give a voice of their own, each with the voice `engine` reads it with; a pick
  * opens that model's voices (`pickModelVoice`). Lists them where no pane can be placed.
  */
 async function pickModel($: EngineInterface, name: EngineName, engine: LoadedEngine, model: string | undefined): Promise<string> {
   const { voices } = engine
-  if (voices === undefined) return `engine=${name} has no voices; set it up in /config`
+  if (voices === undefined) return noVoices(name)
   const names = [...new Set([...MODEL_FAMILIES, ...Object.keys(voices.byModel)])]
-  const labels = await voiceLabels($, voices.url, voices.parse)
+  const labels = new Map((await fetchVoices($, engine)).map(option => [option.value, option.label]))
   const now = modelNameOf(names, model)
   const options = names.map(each => {
     const voice = voices.byModel[each]
-    const label = voice === undefined ? "default" : labels.has(voice) ? `${voice}: ${labels.get(voice)}` : voice
-    return { value: each, label: `${each.padEnd(8)} ${label}${each === now ? "  ← now" : ""}` }
+    const known = voice === undefined ? undefined : labels.get(voice)
+    const label = voice === undefined ? DEFAULT_VOICE_LABEL : known === undefined ? voice : `${voice}: ${known}`
+    return { value: each, label: `${each.padEnd(8)} ${label}${each === now ? "  ← 今のモデル" : ""}` }
   })
-  const title = `${name} voice per model (now: ${model ?? "unknown"})`
+  const title = `${name} のモデルごとの声（今のモデル: ${model ?? "不明"}）`
   if (await openPicker($, { action: "model", title, options, value: now ?? options[0]?.value ?? "" })) {
-    return "pick a model in the pane, then its voice (Esc closes it)"
+    return "ペインでモデルを選ぶと、その声を選べます（Esc で閉じます）"
   }
-  const usage = `/tts model <name> <id> sets one, /tts model <name> ${DEFAULT_VOICE} removes it`
-  return [`${title}; ${usage}:`, ...options.map(option => `  ${option.label}`)].join("\n")
+  const usage = `/tts model <名前> <id> で決め、/tts model <名前> ${DEFAULT_VOICE} でやめます`
+  return [`${title}。${usage}:`, ...options.map(option => `  ${option.label}`)].join("\n")
 }
 
 /** Opens `engine`'s voices for the models `model` stands for, its own first; lists them where no pane can be placed. */
@@ -1432,35 +1612,37 @@ async function pickModelVoice(
   model: string,
 ): Promise<{ text: string; isOpened: boolean }> {
   const { voices } = engine
-  if (voices === undefined) return { text: `engine=${name} has no voices; set it up in /config`, isOpened: false }
+  if (voices === undefined) return { text: noVoices(name), isOpened: false }
   const key = toModelName(model)
-  if (key === "" || /[=,]/.test(key)) return { text: "a model name is part of its id (opus, sonnet, haiku), without = or ,", isOpened: false }
-  const listed = await $.http.fetch(voices.url)
-  if (!listed.ok) return { text: `GET ${voices.url} failed with ${listed.status}`, isOpened: false }
+  if (key === "" || /[=,]/.test(key)) return { text: BAD_MODEL_NAME, isOpened: false }
+  const listed = await fetchListing($, engine)
+  if ("error" in listed) return { text: listed.error, isOpened: false }
   const own = voices.byModel[key]
-  const options = [...(own === undefined ? [] : [{ value: DEFAULT_VOICE, label: "既定の声に戻す" }]), ...voices.parse(listed.text)]
-  const title = `${name} voice for ${key}`
+  const options = [...(own === undefined ? [] : [{ value: DEFAULT_VOICE, label: "既定の声に戻す" }]), ...listed.options]
+  const title = `${name} の ${key} の声`
   if (await openPicker($, { action: "voice", model: key, title, options, value: own ?? voices.current })) {
-    return { text: `pick a voice for ${key} in the pane (Esc closes it)`, isOpened: true }
+    return { text: pickHint(`${key} の声`), isOpened: true }
   }
-  return { text: [`${title} (/tts model ${key} <id>):`, ...options.map(optionLine)].join("\n"), isOpened: false }
+  return { text: [`${title}（/tts model ${key} <id> で決めます）:`, ...options.map(optionLine)].join("\n"), isOpened: false }
 }
 
-/** What `/tts` says of the voices by model: each, and the one the model in use reads with; nothing where none is set. */
-function modelVoiceLines(engine: LoadedEngine, model: string | undefined): string[] {
+/** What `/tts` says of the voices by model: each, and the one the model in use reads with; undefined where none is set. */
+function modelVoicesText(engine: LoadedEngine, model: string | undefined): string | undefined {
   const byModel = engine.voices?.byModel ?? {}
-  if (Object.keys(byModel).length === 0) return []
-  return [`voice per model: ${formatModelVoices(byModel)} (now ${model ?? "unknown"}: ${voiceOf(engine, model) ?? "default"}; /tts model)`]
+  if (Object.keys(byModel).length === 0) return undefined
+  const now = voiceOf(engine, model)
+  return `${formatModelVoices(byModel)}（今の ${model ?? "モデル（不明）"} は ${now ?? "既定の声"}。/tts model で変えます）`
 }
 
-/** The names of an engine's voices by id, for a listing to show; none where they cannot be fetched. */
-async function voiceLabels($: EngineInterface, url: string, parse: (body: string) => PickerOption[]): Promise<Map<string, string>> {
+/** This mod's `/config` rows, labelled as the menu draws them; undefined where Claude Code cannot list them. */
+async function settingRows($: EngineInterface): Promise<SettingRow[] | undefined> {
   try {
-    const listed = await $.http.fetch(url)
-    if (!listed.ok) return new Map()
-    return new Map(parse(listed.text).flatMap(option => (option.label === undefined ? [] : [[option.value, option.label] as const])))
+    const rows = await $.config.list()
+    return rows
+      .filter(row => row.key.startsWith(CONFIG_PREFIX))
+      .map(row => ({ field: row.key.slice(CONFIG_PREFIX.length), label: row.label, value: row.value, isLocked: row.isLocked }))
   } catch {
-    return new Map()
+    return undefined
   }
 }
 
@@ -1468,7 +1650,7 @@ async function voiceLabels($: EngineInterface, url: string, parse: (body: string
  * Whether the engine can read now in `voice` (the model in use's; undefined: its own): set up (its
  * synthesis builds) and answering its probe.
  */
-async function checkEngine($: EngineInterface, engine: LoadedEngine, voice: string | undefined): Promise<"ok" | "down" | "unset"> {
+async function checkEngine($: EngineInterface, engine: LoadedEngine, voice: string | undefined): Promise<EngineCheck> {
   if (engine.probe === undefined) return "unset"
   try {
     engine.synthesis("", "probe.wav", voice)
@@ -1479,39 +1661,32 @@ async function checkEngine($: EngineInterface, engine: LoadedEngine, voice: stri
   return probed?.exitCode === 0 ? "ok" : "down"
 }
 
-/** ● when the engine answers now, ○ when it is down or not set up. */
-async function answerMark($: EngineInterface, engine: LoadedEngine, voice: string | undefined): Promise<string> {
-  return (await checkEngine($, engine, voice)) === "ok" ? "●" : "○"
-}
-
-/** One line of `/tts engine`: whether the engine answers now in the voice it reads `model` with, where, and its role. */
-async function engineRow($: EngineInterface, name: EngineName, engine: LoadedEngine, config: TtsConfig, model: string | undefined): Promise<string> {
-  const role = name === config.engine ? "  ← in use" : name === config.fallback ? "  ← fallback" : ""
-  return `  ${await answerMark($, engine, voiceOf(engine, model))} ${name.padEnd(9)} ${engine.location}${role}`
-}
-
 /** Opens the picker pane on `shown`; false when the surface cannot place it. */
 async function openPicker($: EngineInterface, shown: Picker): Promise<boolean> {
   await update($, picker, () => shown)
   const rows = Math.min(shown.options.length + 3, 14)
-  const opened = await $.ui.open({ id: PICKER_PANE, title: `tts ${shown.action}`, focus: true, closeOnEscape: true, rows })
+  const opened = await $.ui.open({ id: PICKER_PANE, title: `tts: ${shown.title}`, focus: true, closeOnEscape: true, rows })
   return opened.isPlaced
 }
 
-
 /**
- * Saves a change, to `/config` (which reloads the module) or to this
- * directory's pin; answers how it reads, before and after, or why it did not.
+ * Saves a change, to `/config` (which reloads the module) or to this directory's pin; answers how
+ * it reads, before and after, or why it did not, and whether it was saved.
  */
-async function commit($: EngineInterface, change: Change, applyPins: (stored: Pins) => void): Promise<string> {
-  if ("error" in change) return change.error
+async function commitChange($: EngineInterface, change: Change, applyPins: (stored: Pins) => void): Promise<{ text: string; isSaved: boolean }> {
+  if ("error" in change) return { text: change.error, isSaved: false }
   if ("config" in change) {
     const set = await $.config.set(change.config)
-    if ("deny" in set && set.deny) return set.deny
+    if ("deny" in set && set.deny) return { text: set.deny, isSaved: false }
   } else {
     const stored = change.pins(toPins(await $.store.get(PINS_KEY)))
     await $.store.set(PINS_KEY, stored)
     applyPins(stored)
   }
-  return `${change.label}: ${change.previous} → ${change.next}`
+  return { text: `${change.label}: ${change.previous} → ${change.next}`, isSaved: true }
+}
+
+/** `commitChange`'s answer alone. */
+async function commit($: EngineInterface, change: Change, applyPins: (stored: Pins) => void): Promise<string> {
+  return (await commitChange($, change, applyPins)).text
 }

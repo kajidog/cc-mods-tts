@@ -1,7 +1,7 @@
 import type { PluginOptions } from "claude-code"
 import { describe, expect, test } from "claude-code/testing"
 
-import { ENGINES } from "../hooks/engines"
+import { ENGINES, UnsetError } from "../hooks/engines"
 
 const options = (values: Record<string, unknown>) => ({ speed: 1, ...values }) as PluginOptions
 
@@ -13,7 +13,7 @@ describe("engines", () => {
 
   test("irodori refuses to synthesize without a voice", async () => {
     const engine = ENGINES.irodori.load(options({ irodoriUrl: "http://x/", irodoriVoice: "" }))
-    expect(() => engine.synthesis("a", "/tmp/a.wav")).toThrow("irodoriVoice")
+    expect(() => engine.synthesis("a", "/tmp/a.wav")).toThrow(UnsetError)
   })
 
   test("voicevox queries, then synthesizes with the speed", async () => {
@@ -49,7 +49,7 @@ describe("engines", () => {
     // A model with a voice of its own reads with no voice set for the rest.
     const irodori = ENGINES.irodori.load(options({ irodoriUrl: "http://x", irodoriVoice: "", irodoriModelVoices: "sonnet=b" }))
     expect(JSON.parse(String(irodori.synthesis("a", "/tmp/a.wav", "b")[0]?.stdin)).voice).toBe("b")
-    expect(() => irodori.synthesis("a", "/tmp/a.wav")).toThrow("irodoriVoice")
+    expect(() => irodori.synthesis("a", "/tmp/a.wav")).toThrow(UnsetError)
     expect(irodori.voices?.byModel).toEqual({ sonnet: "b" })
     expect(irodori.voices?.selectByModel({})).toEqual({ key: "tts.irodoriModelVoices", value: "" })
   })
