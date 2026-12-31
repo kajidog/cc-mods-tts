@@ -33,9 +33,9 @@ export const SUBCOMMANDS: readonly Subcommand[] = [
 
 /** What `/tts help` shows. */
 export const HELP = [
-  "/tts だけで、今の状態と変え方の案内を出します。値を付けないと、選ぶペインを開くか今の値を出します。",
+  "値を付けないと、選ぶペインを開くか今の値を出します。",
   ...table([
-    ["/tts", "今の状態と、変え方の案内"],
+    ["/tts", "エンジンの状態と声、このディレクトリの固定"],
     ...SUBCOMMANDS.flatMap(({ usage, summary, help }) => (usage === undefined ? [] : [[`/tts ${usage}`, help ?? summary] as const])),
   ]),
 ].join("\n")

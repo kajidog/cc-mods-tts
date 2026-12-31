@@ -60,17 +60,17 @@ import {
   type EngineCheck,
   type EngineFacts,
   engineLine,
+  engineVoiceText,
   onOff,
   type SettingRow,
   statusText,
-  voiceText,
 } from "./status"
 import { SUMMARY_PROMPT, SummaryFilter, summaryOf } from "./summary"
 import { capLength, QUOTE_ENDED, QUOTED, SKIPPED_CODE, SKIPPED_TABLE, type Spoken, SpeechSplitter, toSentences } from "./speech-text"
 
 /** What the typeahead says of `/tts`; `state`, what is in effect, where known. */
 function describeTts(state?: string): string {
-  return `Claude の返答を読み上げる${state === undefined ? "" : `（今: ${state}）`}。/tts だけで状態と変え方の案内`
+  return `Claude の返答を読み上げる${state === undefined ? "" : `（今: ${state}）`}。/tts だけでエンジンと声`
 }
 const DESCRIPTION = describeTts()
 /** How `/config` names this mod's settings: `tts.<field>`. */
@@ -1093,18 +1093,18 @@ export const register: Register = (on, options) => {
         applyPins(stored)
         return {
           text: [
-            `このディレクトリ（${cwd}）のエンジンと声を固定しました: ${config.engine}（${voiceText({ engine })}）`,
+            `このディレクトリ（${cwd}）のエンジンと声を固定しました: ${engineVoiceText(config.engine, engine)}`,
             "ここでのエンジンと声の変更は、このディレクトリだけに効きます。/tts unpin でやめます",
           ].join("\n"),
         }
       }
       case "unpin": {
         if (pins[cwd] === undefined) return { text: "このディレクトリは固定していません" }
-        const before = `${config.engine}（${voiceText({ engine })}）`
+        const before = `${engineVoiceText(config.engine, engine)}`
         const { [cwd]: _unpinned, ...stored } = toPins(await $.store.get(PINS_KEY))
         await $.store.set(PINS_KEY, stored)
         applyPins(stored)
-        return { text: `固定をやめました（${cwd}）: ${before} → ${config.engine}（${voiceText({ engine })}）` }
+        return { text: `固定をやめました（${cwd}）: ${before} → ${engineVoiceText(config.engine, engine)}` }
       }
       case "engine": {
         const name = rest[0]
@@ -1129,7 +1129,7 @@ export const register: Register = (on, options) => {
         const listed = await settingRows($)
         const shown = (listed ?? Object.entries(options).map(([field, value]): SettingRow => ({ field, value }))).filter(row => !inert.has(row.field))
         const hidden = [...inert].map((field): SettingRow => ({ field, value: options[field] }))
-        const pinned = pins[cwd] === undefined ? undefined : `${config.engine}（${voiceText({ engine })}）`
+        const pinned = pins[cwd] === undefined ? undefined : `${engineVoiceText(config.engine, engine)}`
         return { text: configText(shown, hidden, pinned) }
       }
       case "": {
@@ -1143,7 +1143,6 @@ export const register: Register = (on, options) => {
           text: statusText({
             isEnabled,
             config,
-            speed: String(options.speed),
             engine: main,
             fallback: standby,
             modelVoices: modelVoicesText(engine, currentModel),
@@ -1631,7 +1630,7 @@ function modelVoicesText(engine: LoadedEngine, model: string | undefined): strin
   const byModel = engine.voices?.byModel ?? {}
   if (Object.keys(byModel).length === 0) return undefined
   const now = voiceOf(engine, model)
-  return `${formatModelVoices(byModel)}（今の ${model ?? "モデル（不明）"} は ${now ?? "既定の声"}。/tts model で変えます）`
+  return `${formatModelVoices(byModel)}（今の ${model ?? "モデル（不明）"} は ${now ?? "既定の声"}）`
 }
 
 /** This mod's `/config` rows, labelled as the menu draws them; undefined where Claude Code cannot list them. */

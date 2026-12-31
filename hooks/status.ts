@@ -1,6 +1,5 @@
 import type { TtsConfig } from "./config"
 import type { EngineName, LoadedEngine } from "./engines"
-import { MODE_SUMMARIES } from "./settings"
 
 /** Whether an engine can read now: it answers, it does not, or a setting it needs is unset. */
 export type EngineCheck = "ok" | "down" | "unset"
@@ -22,36 +21,43 @@ export function onOff(isOn: boolean): string {
   return isOn ? "オン" : "オフ"
 }
 
-/** What is wrong with an engine, and what to do about it; undefined while it answers. */
+/** What is wrong with an engine, and the command or place that fixes it; undefined while it answers. */
 export function engineProblem({ name, engine, check }: Pick<EngineFacts, "name" | "engine" | "check">): string | undefined {
   if (check === "ok") return undefined
-  if (name === "command") {
-    return check === "unset" ? "コマンドが未設定: /config の「TTS: コマンド」に書いてください" : `コマンドが見つかりません: ${engine.location}`
-  }
-  if (check === "unset") return "声が未設定: /tts voice で選んでください"
-  return `応答なし: ${engine.location} で起動しているか確かめてください`
+  if (name === "command") return check === "unset" ? "コマンドが未設定（/config の「TTS: コマンド」）" : `見つかりません（${engine.location}）`
+  if (check === "unset") return "声が未設定（/tts voice）"
+  return `応答なし（${engine.location}）`
 }
 
-/** The voice an engine reads with: its name and id, its id alone, or the command it runs. */
-export function voiceText({ engine, voiceLabel, modelVoice }: Pick<EngineFacts, "engine" | "voiceLabel" | "modelVoice">): string {
-  const { voices } = engine
-  if (voices === undefined) return engine.location
+/** The voice an engine reads with: its name and id, or its id alone; undefined for an engine without voices. */
+export function voiceText({ engine, voiceLabel, modelVoice }: Pick<EngineFacts, "engine" | "voiceLabel" | "modelVoice">): string | undefined {
+  const current = engine.voices?.current
+  if (current === undefined) return undefined
   // The model in use may read in a voice of its own where the engine has none.
-  if (voices.current === "") return modelVoice === undefined ? "声が未設定" : `声が未設定（今のモデルは声 ${modelVoice} で読みます）`
-  return voiceLabel === undefined ? `声 ${voices.current}` : `${voiceLabel}（${voices.current}）`
+  if (current === "") return modelVoice === undefined ? "未設定（/tts voice）" : `未設定（今のモデルは ${modelVoice}）`
+  return voiceLabel === undefined ? current : `${voiceLabel}（${current}）`
 }
 
-/** An engine on one line: ● and its voice while it answers, ○ and what to do otherwise. */
+/** An engine and its voice as a pin keeps them: `voicevox（声 3）`, or the name alone for one without voices. */
+export function engineVoiceText(name: EngineName, engine: LoadedEngine): string {
+  const current = engine.voices?.current
+  return current === undefined ? name : `${name}（声 ${current || "未設定"}）`
+}
+
+/** An engine on one line: ● and its voice while it answers, ○ and what is wrong otherwise. */
 export function engineLine(facts: EngineFacts): string {
-  return `${facts.check === "ok" ? "●" : "○"} ${facts.name}  ${engineProblem(facts) ?? voiceText(facts)}`
+  const voice = voiceText(facts)
+  // A voice's name says what it is; an id alone, or none, is told as the voice.
+  const current = facts.engine.voices?.current
+  const voiceSaid = voice === undefined ? facts.engine.location : current === "" ? `声が${voice}` : facts.voiceLabel === undefined ? `声 ${voice}` : voice
+  const said = engineProblem(facts) ?? voiceSaid
+  return `${facts.check === "ok" ? "●" : "○"} ${facts.name}  ${said}`
 }
 
-/** What `/tts` shows: how replies are read now, and the commands that change it. */
+/** What `/tts` shows: whether it reads, what this directory keeps, and each engine with its voices. */
 export type StatusFacts = {
   isEnabled: boolean
   config: TtsConfig
-  /** As `/config` holds it: the engine applies it. */
-  speed: string
   engine: EngineFacts
   fallback?: EngineFacts
   /** The voices by model and the one the model in use reads with; absent where none is set. */
@@ -60,37 +66,19 @@ export type StatusFacts = {
   isPinned: boolean
 }
 
-/** The commands `/tts` names under the state, for the settings changed most. */
-const CHANGES = [
-  ["/tts on | off", "読み上げる・読み上げない"],
-  ["/tts mode", "読むもの（stream・final・notify）"],
-  ["/tts voice", "声（/tts model でモデルごとに）"],
-  ["/tts speed | volume", "速さ・音量"],
-  ["/tts engine", "エンジン（応答するか確かめて選ぶ）"],
-  ["/tts config", "すべての設定（/config で「tts」と入力しても変えられます）"],
-  ["/tts help", "ほかのコマンド"],
-] as const
-
-export function statusText({ isEnabled, config, speed, engine, fallback, modelVoices, player, isPinned }: StatusFacts): string {
-  const isReading = config.mode !== "notify"
-  const limit = config.maxCharsPerTurn > 0 ? `${config.maxCharsPerTurn} 文字まで` : "上限なし"
-  const lines = [
-    isEnabled ? "読み上げ: オン" : "読み上げ: オフ（/tts on でオンにします）",
-    `  読むもの: ${config.mode}（${MODE_SUMMARIES[config.mode]}）`,
-    ...(isReading ? [`  1回の応答: ${limit}、要約だけ読む: ${onOff(config.summary)}`] : []),
-    `  エンジン: ${engineLine(engine)}`,
-    ...(fallback === undefined ? [] : [`  予備: ${engineLine(fallback)}`]),
-    ...(modelVoices === undefined ? [] : [`  モデルごとの声: ${modelVoices}`]),
-    `  速さ: ×${speed}、音量: ×${config.volume}`,
-    player === undefined
-      ? "  再生: 再生コマンドが見つかりません（ffplay などを入れるか、/config の「TTS: 再生コマンド」で選んでください）"
-      : `  再生: ${player}`,
-    ...(isPinned ? ["  このディレクトリでは、エンジンと声を固定しています（/tts unpin でやめる）"] : []),
-    "",
-    "変えるには:",
-    ...table(CHANGES),
-  ]
-  return lines.join("\n")
+export function statusText({ isEnabled, config, engine, fallback, modelVoices, player, isPinned }: StatusFacts): string {
+  // An engine's own problem names itself; a voice left unset is said on the voice's line.
+  const problem = engine.check === "unset" && engine.name !== "command" ? undefined : engineProblem(engine)
+  const voice = voiceText(engine)
+  return [
+    isEnabled ? `読み上げ: オン（${config.mode}）` : "読み上げ: オフ（/tts on でオン）",
+    isPinned ? "このディレクトリ: エンジンと声を固定中（/tts unpin で解除）" : "このディレクトリ: 固定なし（/tts pin で固定）",
+    `エンジン: ${engine.check === "ok" ? "●" : "○"} ${engine.name}${problem === undefined ? "" : `  ${problem}`}`,
+    ...(voice === undefined ? [] : [`声: ${voice}`]),
+    ...(modelVoices === undefined ? [] : [`モデルごとの声: ${modelVoices}`]),
+    ...(fallback === undefined ? [] : [`予備: ${engineLine(fallback)}`]),
+    ...(player === undefined ? ["再生: 再生コマンドが見つかりません（/config の「TTS: 再生コマンド」）"] : []),
+  ].join("\n")
 }
 
 /** Rows of a command and what it does, the commands padded to one width as a terminal draws them. */

@@ -3,70 +3,58 @@ import { expect, test } from "claude-code/testing"
 
 import { toConfig } from "../hooks/config"
 import { ENGINES } from "../hooks/engines"
-import { configText, displayWidth, engineLine, statusText, table, valueText } from "../hooks/status"
+import { configText, displayWidth, type EngineFacts, engineLine, engineVoiceText, statusText, table, valueText } from "../hooks/status"
 
 const options = { mode: "stream", engine: "voicevox", voicevoxUrl: "http://x", voicevoxSpeaker: 3, volume: 1, maxCharsPerTurn: 600 } as PluginOptions
 const voicevox = ENGINES.voicevox.load(options)
 const irodori = ENGINES.irodori.load({ irodoriUrl: "http://y", irodoriVoice: "" } as PluginOptions)
 const command = ENGINES.command.load({ command: "" } as PluginOptions)
 
-test("an engine's line says its voice while it answers, and what to do otherwise", () => {
+test("an engine's line says its voice while it answers, and what is wrong otherwise", () => {
   expect(engineLine({ name: "voicevox", engine: voicevox, check: "ok", voiceLabel: "ずんだもん ノーマル" })).toBe("● voicevox  ずんだもん ノーマル（3）")
   expect(engineLine({ name: "voicevox", engine: voicevox, check: "ok" })).toBe("● voicevox  声 3")
-  expect(engineLine({ name: "voicevox", engine: voicevox, check: "down" })).toBe("○ voicevox  応答なし: http://x で起動しているか確かめてください")
-  expect(engineLine({ name: "irodori", engine: irodori, check: "unset" })).toBe("○ irodori  声が未設定: /tts voice で選んでください")
-  expect(engineLine({ name: "command", engine: command, check: "unset" })).toBe("○ command  コマンドが未設定: /config の「TTS: コマンド」に書いてください")
+  expect(engineLine({ name: "voicevox", engine: voicevox, check: "down" })).toBe("○ voicevox  応答なし（http://x）")
+  expect(engineLine({ name: "irodori", engine: irodori, check: "unset" })).toBe("○ irodori  声が未設定（/tts voice）")
+  expect(engineLine({ name: "command", engine: command, check: "unset" })).toBe("○ command  コマンドが未設定（/config の「TTS: コマンド」）")
+  expect(engineVoiceText("voicevox", voicevox)).toBe("voicevox（声 3）")
+  expect(engineVoiceText("irodori", irodori)).toBe("irodori（声 未設定）")
+  expect(engineVoiceText("command", command)).toBe("command")
 })
 
-test("/tts says how replies are read, what answers, and the commands that change it", () => {
+test("/tts says whether it reads, what this directory keeps, and each engine with its voices", () => {
   const text = statusText({
     isEnabled: true,
-    config: toConfig({ ...options, summary: true, fallback: "irodori" } as PluginOptions),
-    speed: "1.1",
+    config: toConfig({ ...options, fallback: "irodori" } as PluginOptions),
     engine: { name: "voicevox", engine: voicevox, check: "ok", voiceLabel: "ずんだもん ノーマル" },
     fallback: { name: "irodori", engine: irodori, check: "unset" },
+    modelVoices: "opus=8（今の claude-opus-5-5 は 8）",
     player: "ffplay",
     isPinned: false,
   })
   expect(text).toBe([
-    "読み上げ: オン",
-    "  読むもの: stream（返答を一文ずつ、届くそばから読む）",
-    "  1回の応答: 600 文字まで、要約だけ読む: オン",
-    "  エンジン: ● voicevox  ずんだもん ノーマル（3）",
-    "  予備: ○ irodori  声が未設定: /tts voice で選んでください",
-    "  速さ: ×1.1、音量: ×1",
-    "  再生: ffplay",
-    "",
-    "変えるには:",
-    "  /tts on | off        読み上げる・読み上げない",
-    "  /tts mode            読むもの（stream・final・notify）",
-    "  /tts voice           声（/tts model でモデルごとに）",
-    "  /tts speed | volume  速さ・音量",
-    "  /tts engine          エンジン（応答するか確かめて選ぶ）",
-    "  /tts config          すべての設定（/config で「tts」と入力しても変えられます）",
-    "  /tts help            ほかのコマンド",
+    "読み上げ: オン（stream）",
+    "このディレクトリ: 固定なし（/tts pin で固定）",
+    "エンジン: ● voicevox",
+    "声: ずんだもん ノーマル（3）",
+    "モデルごとの声: opus=8（今の claude-opus-5-5 は 8）",
+    "予備: ○ irodori  声が未設定（/tts voice）",
   ].join("\n"))
 })
 
-test("/tts says how to turn reading on, leaves out what notify mode does not read, and names a missing player", () => {
-  const text = statusText({
-    isEnabled: false,
-    config: toConfig({ ...options, mode: "notify" } as PluginOptions),
-    speed: "1",
-    engine: { name: "voicevox", engine: voicevox, check: "down" },
-    modelVoices: "opus=8（今の claude-opus-5-5 は 8。/tts model で変えます）",
-    player: undefined,
-    isPinned: true,
-  })
-  const lines = text.split("\n")
-  expect(lines.slice(0, 7)).toEqual([
-    "読み上げ: オフ（/tts on でオンにします）",
-    "  読むもの: notify（完了・エラー・確認待ちなどの短い通知だけ読む）",
-    "  エンジン: ○ voicevox  応答なし: http://x で起動しているか確かめてください",
-    "  モデルごとの声: opus=8（今の claude-opus-5-5 は 8。/tts model で変えます）",
-    "  速さ: ×1、音量: ×1",
-    "  再生: 再生コマンドが見つかりません（ffplay などを入れるか、/config の「TTS: 再生コマンド」で選んでください）",
-    "  このディレクトリでは、エンジンと声を固定しています（/tts unpin でやめる）",
+test("/tts says how to turn reading on, what is wrong with the engine, and a missing player", () => {
+  const status = (engine: EngineFacts) => statusText({ isEnabled: false, config: toConfig(options), engine, player: undefined, isPinned: true })
+  expect(status({ name: "voicevox", engine: voicevox, check: "down" })).toBe([
+    "読み上げ: オフ（/tts on でオン）",
+    "このディレクトリ: エンジンと声を固定中（/tts unpin で解除）",
+    "エンジン: ○ voicevox  応答なし（http://x）",
+    "声: 3",
+    "再生: 再生コマンドが見つかりません（/config の「TTS: 再生コマンド」）",
+  ].join("\n"))
+  // A voice left unset is said once, on the voice's line; an engine without voices has none.
+  expect(status({ name: "irodori", engine: irodori, check: "unset" }).split("\n").slice(2, 4)).toEqual(["エンジン: ○ irodori", "声: 未設定（/tts voice）"])
+  expect(status({ name: "command", engine: command, check: "unset" }).split("\n").slice(2, 4)).toEqual([
+    "エンジン: ○ command  コマンドが未設定（/config の「TTS: コマンド」）",
+    "再生: 再生コマンドが見つかりません（/config の「TTS: 再生コマンド」）",
   ])
 })
 

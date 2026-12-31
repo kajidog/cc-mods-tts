@@ -1507,7 +1507,7 @@ test("/tts model sets, lists and removes a model's voice", { options: byModel },
     "  3: ずんだもん ノーマル",
     "  8: 春日部つむぎ ノーマル",
   ].join("\n"))
-  expect((await $.command.run(command(""))).text).toContain("モデルごとの声: opus=8, opus-5-6=9（今の claude-opus-5-5 は 8。/tts model で変えます）")
+  expect((await $.command.run(command(""))).text).toContain("モデルごとの声: opus=8, opus-5-6=9（今の claude-opus-5-5 は 8）")
 })
 
 test("the model picker opens the picked model's voices, and a pick there saves that model's voice", { options: byModel }, async ($, on) => {
@@ -1574,14 +1574,14 @@ test("an engine with a voice for the model in use alone is checked in that voice
   await $.session.start(start)
   await settle()
   expect(observed.statuses.filter(Boolean)).toEqual([])
-  expect((await $.command.run(command(""))).text).toContain("エンジン: ● irodori  声が未設定（今のモデルは声 a で読みます）")
+  expect((await $.command.run(command(""))).text).toContain("エンジン: ● irodori\n声: 未設定（今のモデルは a）")
   for await (const _ of $.turn.step({ ...step, model: "claude-sonnet-5-6" })) { /* Sonnet has no voice: the engine is unset for it. */ }
   await settle()
   expect(observed.statuses.filter(Boolean)).toEqual(["irodori 未設定"])
   for await (const _ of $.turn.step({ ...step, model: "claude-opus-5-5" })) { /* Opus again. */ }
   await settle()
   expect(observed.statuses.at(-1)).toBeUndefined()
-  expect((await $.command.run(command("engine"))).text).toContain("  ● irodori  声が未設定（今のモデルは声 a で読みます）  http://x  ← 使用中")
+  expect((await $.command.run(command("engine"))).text).toContain("  ● irodori  声が未設定（今のモデルは a）  http://x  ← 使用中")
 })
 
 test("/tts test reads with the voice of the model in use when the engine has no voice of its own", { options: { engine: "irodori", irodoriUrl: "http://x", irodoriVoice: "", irodoriModelVoices: "opus=a", player: "aplay" } }, async ($, on) => {
@@ -1611,24 +1611,19 @@ const autocomplete = ($: Engine, text: string) => {
   return prompt.autocomplete({ text, cursor: text.length, token: text.slice(start), start })
 }
 
-test("/tts alone says how replies are read, whether each engine answers and what to do, and how to change it", { options: { ...voicevox, fallback: "irodori", irodoriUrl: "http://y", irodoriVoice: "sample" } }, async ($, on) => {
+test("/tts alone says whether it reads, what this directory keeps, and whether each engine answers in which voice", { options: { ...voicevox, fallback: "irodori", irodoriUrl: "http://y", irodoriVoice: "sample" } }, async ($, on) => {
   const observed = host(on)
   observed.engine.probeExit = url => (url.startsWith("http://y") ? 7 : 0)
   on("http.fetch", (_, e) => ({ value: { status: 200, ok: true, headers: {}, text: e.url.startsWith("http://x") ? speakers : '{"data":[{"id":"sample"}]}' } }))
   await $.session.start(start)
   const text = (await $.command.run(command(""))).text ?? ""
-  expect(text.split("\n").slice(0, 8)).toEqual([
-    "読み上げ: オン",
-    "  読むもの: stream（返答を一文ずつ、届くそばから読む）",
-    "  1回の応答: 600 文字まで、要約だけ読む: オフ",
-    "  エンジン: ● voicevox  ずんだもん ノーマル（3）",
-    "  予備: ○ irodori  応答なし: http://y で起動しているか確かめてください",
-    "  速さ: ×1.2、音量: ×1",
-    "  再生: ffplay",
-    "",
-  ])
-  expect(text).toContain("変えるには:")
-  expect(text).toContain("/tts help            ほかのコマンド")
+  expect(text).toBe([
+    "読み上げ: オン（stream）",
+    "このディレクトリ: 固定なし（/tts pin で固定）",
+    "エンジン: ● voicevox",
+    "声: ずんだもん ノーマル（3）",
+    "予備: ○ irodori  応答なし（http://y）",
+  ].join("\n"))
 })
 
 test("/tts config lists the settings, and those that change nothing now apart", { options: voicevox }, async ($, on) => {
@@ -1671,7 +1666,7 @@ test("the typeahead says what is in effect beside /tts", { options: voicevox }, 
   host(on)
   await $.session.start(start)
   const described = await $.command.describe({ command: "tts", description: "", argumentHint: "", isHidden: false, immediate: true, provider })
-  expect(described.description).toBe("Claude の返答を読み上げる（今: オン・stream・voicevox）。/tts だけで状態と変え方の案内")
+  expect(described.description).toBe("Claude の返答を読み上げる（今: オン・stream・voicevox）。/tts だけでエンジンと声")
 })
 
 test("the typeahead completes /tts subcommands, their values and the engine's voices", { options: voicevox }, async ($, on) => {
@@ -1737,8 +1732,8 @@ test("/tts engine opens a picker of the engines, each checked, and a pick switch
   const offered = (await pane.find({ type: "Select" }))?.props.options as { value: string; label: string }[]
   expect(offered).toEqual([
     { value: "voicevox", label: "● voicevox  ずんだもん ノーマル（3）  ← 使用中" },
-    { value: "irodori", label: "○ irodori  声が未設定: /tts voice で選んでください" },
-    { value: "command", label: "○ command  コマンドが未設定: /config の「TTS: コマンド」に書いてください" },
+    { value: "irodori", label: "○ irodori  声が未設定（/tts voice）" },
+    { value: "command", label: "○ command  コマンドが未設定（/config の「TTS: コマンド」）" },
   ])
   await pane.select({ key: "engine-0", value: "command" })
   await pane.unmount()
