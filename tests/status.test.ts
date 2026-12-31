@@ -20,7 +20,7 @@ const usual: Status = {
   pinned: undefined,
   engine: checked("voicevox", "ok"),
   fallback: undefined,
-  voice: { now: "ずんだもん ノーマル", model: undefined, isByModel: false },
+  voice: { now: "ずんだもん ノーマル", model: undefined, common: "ずんだもん ノーマル", byModel: [] },
   player: "ffplay（自動で選んだもの）",
   failure: undefined,
 }
@@ -73,9 +73,11 @@ describe("statusText", () => {
     expect(said({ fallback: checked("irodori", "unset") })).toContain("○ irodori: 声が決まっていません\n                              → /tts config の「Irodori の声」に書く")
   })
 
-  test("the voice is the one of the model in use, and says whose it is where models have their own", async () => {
-    expect(said({ voice: { now: "春日部つむぎ", model: "opus", isByModel: true } })).toContain("\n  声              春日部つむぎ（いまのモデル opus 専用の声）\n  再生プレイヤー")
-    expect(said({ voice: { now: "ずんだもん", model: undefined, isByModel: true } })).toContain("\n  声              ずんだもん（共通の声）\n  再生プレイヤー")
+  test("the voice of the model in use comes first, then the other models', a line each", async () => {
+    const voice = { now: "春日部つむぎ", model: "opus", common: "ずんだもん", byModel: [["opus", "春日部つむぎ"], ["sonnet", "四国めたん"]] } as const
+    const beneath = "\n                  "
+    expect(said({ voice })).toContain(`  声              春日部つむぎ（いまのモデル opus 専用の声）${beneath}sonnet: 四国めたん${beneath}ほかのモデル: ずんだもん\n  再生プレイヤー`)
+    expect(said({ voice: { ...voice, now: "ずんだもん", model: undefined } })).toContain(`ずんだもん（共通の声）${beneath}opus: 春日部つむぎ${beneath}sonnet: 四国めたん\n  再生プレイヤー`)
     expect(said({ voice: undefined })).not.toContain("  声 ")
   })
 
