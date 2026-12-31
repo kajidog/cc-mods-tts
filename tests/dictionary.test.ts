@@ -65,6 +65,12 @@ describe("reading a text", () => {
     expect(say("C#とC++で、ABC#ではなく Node.jsで", entries)).toBe("シーシャープとシープラプラで、ABC#ではなく ノードジェイエスで")
   })
 
+  test("a word in katakana matches its half-width forms, the voiced marks apart, in the file and in the text", async () => {
+    expect(say("ガイドを読む。ｶﾞｲﾄﾞを読む。", [entry("ｶﾞｲﾄﾞ", "ガイドブック")])).toBe("ガイドブックを読む。ガイドブックを読む。")
+    expect(say("ﾊﾟｰﾂとパーツ", [entry("パーツ", "部品")])).toBe("部品と部品")
+    expect(read([entry("ｶﾞｲﾄﾞ", "ガイドブック")]).find("ｶﾞｲﾄﾞ")?.reading).toBe("ガイドブック")
+  })
+
   test("a Japanese word is read wherever it appears", async () => {
     expect(say("既定値と既定の動き", [entry("既定", "きてい")])).toBe("きてい値ときていの動き")
   })

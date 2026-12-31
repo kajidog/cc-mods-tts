@@ -189,6 +189,15 @@ describe("the words list", () => {
     expect(queried(observed).slice(-2)).toEqual(["README", "リードミー を Claude で開く。"])
     expect(await labelsOf($)).toContain("README  リードミー  辞書（全フォルダ共通）")
     expect(await textOf($)).toContain("README を「リードミー」と読みます（全フォルダ共通）")
+
+    // Saved again, the sentence is heard with the reading saved last.
+    const again = await mountDictionary($)
+    await again.select({ key: "words", value: "w:0" })
+    await again.input({ key: "reading-0", text: "リードミ" })
+    await again.unmount()
+    await observed.idle()
+    expect(observed.files.get(USER_FILE)).toBe(`${DICTIONARY_HEADER}\nREADME=リードミ\n`)
+    expect(queried(observed).slice(-2)).toEqual(["リードミー", "リードミ を Claude で開く。"])
   })
 
   test("the row of where to save switches to the repository's file", { options }, async ($, on) => {
@@ -295,6 +304,52 @@ describe("/tts fix", () => {
     isAnswered = false
     expect(await say($, "fix")).toBe("AI に聞けませんでした（API のエラー: overloaded）")
     expect(observed.files.size).toBe(0)
+  })
+
+  test("a word found read right is asked again once another engine reads", { options: { ...voicevox, command: "synth {out}" } }, async ($, on) => {
+    const observed = host(on)
+    observed.place.home = "/home/me"
+    readAs(on, { Kubernetes: "クバネテス" })
+    replies(on, "Kubernetes に載せます。")
+    const asked = proposes(on, [])
+    panes(on, false)
+    await $.session.start(start)
+    expect(await say($, "fix")).toBe("1語を確かめました。読み間違いは見つかりませんでした")
+    expect(await say($, "fix")).toBe("確かめる言葉がありません（この会話の英単語と漢字の言葉は、辞書にあるか、確かめたものです）")
+    await say($, "pin")
+    await say($, "engine command")
+    expect(await say($, "fix")).toBe("1語を確かめました。読み間違いは見つかりませんでした")
+    expect(asked.map(each => each.prompt.split("\n").slice(1))).toEqual([
+      ['{"word":"Kubernetes","reading":"クバネテス","sentence":"Kubernetes に載せます。"}'],
+      ['{"word":"Kubernetes","reading":"","sentence":"Kubernetes に載せます。"}'],
+    ])
+  })
+
+  test("proposals found once the pane shows another list wait there for the next /tts fix", { options }, async ($, on) => {
+    const observed = host(on)
+    observed.place.home = "/home/me"
+    replies(on, "Kubernetes に載せます。")
+    let answer = () => {}
+    const answered = new Promise<void>(resolve => {
+      answer = resolve
+    })
+    let calls = 0
+    on("model.complete", async () => {
+      calls += 1
+      await answered
+      return { value: { isAnswered: true as const, text: '{"fixes":[{"word":"Kubernetes","reading":"クバネティス"}]}', usage } }
+    })
+    panes(on)
+    await $.session.start(start)
+    expect(await say($, "fix")).toBeUndefined()
+    // The words list takes the pane while the model looks: what it finds leaves the list as it is.
+    expect(await say($, "dict")).toBeUndefined()
+    answer()
+    await until(async () => observed.toasts.includes("tts: 1語のうち、1語の読みが違うようです。/tts fix で見直せます"))
+    expect(await textOf($)).toContain("まだ何も読んでいません")
+    expect(await say($, "fix")).toBeUndefined()
+    expect(await labelsOf($)).toContain("☑ Kubernetes  ？ → クバネティス")
+    expect(calls).toBe(1)
   })
 
   test("the model set for it is the session's when asked so", { options: { ...options, fixModel: "session" } }, async ($, on) => {

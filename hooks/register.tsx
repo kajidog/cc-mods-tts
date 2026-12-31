@@ -323,8 +323,10 @@ export const register: Register = (on, options) => {
   // them: `/tts dict` lists their words, with how each is read.
   const heard: string[] = []
   const readWords: Word[] = []
-  // The words the model found read right in this session: `/tts fix` does not ask about them again.
-  const checkedWords = new Set<string>()
+  // The words the model found read right in this session, by the engine that read them: `/tts fix`
+  // does not ask about them again while it reads. Each search for them is numbered.
+  const checkedWords = new Map<string, Set<string>>()
+  let searches = 0
   const hear = (text: string) => {
     const at = heard.indexOf(text)
     if (at >= 0) heard.splice(at, 1)
@@ -510,6 +512,7 @@ export const register: Register = (on, options) => {
     heard,
     readWords,
     checked: checkedWords,
+    nextSearch: () => ++searches,
     home,
     fixModel: config.fixModel === "session" ? (currentModel ?? "haiku") : config.fixModel,
     say: async text => {

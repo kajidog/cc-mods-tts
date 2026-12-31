@@ -96,11 +96,36 @@ function isCaseless(key: string): boolean {
   return key === key.toLowerCase() && key !== key.toUpperCase()
 }
 
-/** A character of a word's key as the text may hold it: in either case where `caseless`, full-width too. */
+/**
+ * The half-width katakana each full-width character is written as, its voiced mark a character of its
+ * own: ｶﾞ for ガ. A key holds the full-width form, as NFKC writes it.
+ */
+const HALF_WIDTH_KANA: ReadonlyMap<string, readonly string[]> = (() => {
+  const forms = new Map<string, string[]>()
+  for (let code = 0xff61; code <= 0xff9f; code++) {
+    const half = String.fromCharCode(code)
+    for (const written of [half, `${half}\uff9e`, `${half}\uff9f`]) {
+      const full = written.normalize("NFKC")
+      // A mark that does not join the kana before it, as on ｱﾞ, is no character of its own.
+      if (Array.from(full).length === 1) forms.set(full, [...(forms.get(full) ?? []), written])
+    }
+  }
+  return forms
+})()
+
+/** `text` as a pattern that matches it alone. */
+function literal(text: string): string {
+  return text.replace(/[\\^$.*+?()[\]{}|/-]/g, String.raw`\$&`)
+}
+
+/** A character of a word's key as the text may hold it: in either case where `caseless`, full-width or half-width too. */
 function charPattern(char: string, caseless: boolean): string {
   if (/\s/.test(char)) return String.raw`\s+`
   const code = char.codePointAt(0)!
-  if (code < 0x21 || code > 0x7e) return char.replace(/[\\^$.*+?()[\]{}|/-]/g, String.raw`\$&`)
+  if (code < 0x21 || code > 0x7e) {
+    const halves = HALF_WIDTH_KANA.get(char) ?? []
+    return halves.length === 0 ? literal(char) : `(?:${[char, ...halves].map(literal).join("|")})`
+  }
   const forms = caseless && /[a-z]/.test(char) ? [char, char.toUpperCase()] : [char]
   // U+FF01 to U+FF5E are the full-width forms of `!` to `~`.
   const all = forms.flatMap(form => [form, String.fromCodePoint(form.codePointAt(0)! + 0xfee0)])

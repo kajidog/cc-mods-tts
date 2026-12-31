@@ -16,6 +16,7 @@ import { shortPath } from "./status"
 
 export const DICTIONARY_PANE = "tts-dictionary"
 const pane = atom({ plugin: "tts", key: "dictionary" } as const, null as DictionaryView | null)
+const unseen = atom({ plugin: "tts", key: "dictionaryFound" } as const, null as (DictionaryView & { kind: "review" }) | null)
 
 /** The rows of the lists that do something other than pick a word. */
 export const FIX_ROW = "tts:fix"
@@ -60,8 +61,21 @@ export type Lexicon = {
   home: string | undefined
   /** The model that looks for words read wrong, as `$.model.complete` takes it. */
   fixModel: string
-  /** The words the model found read right in this session, by key: they are not sent again. */
-  checked: Set<string>
+  /**
+   * The words the model found read right in this session, by key, for each engine they were read by
+   * (`checkedBy`): they are not sent again while that engine reads.
+   */
+  checked: Map<string, Set<string>>
+  /** Names a search for words read wrong, so that only the pane it opened takes its proposals. */
+  nextSearch: () => number
+}
+
+/** The words found read right by the engine reading now; another engine, or the same at another URL, may not. */
+function checkedBy(lexicon: Lexicon): Set<string> {
+  const engine = `${lexicon.engineName} ${lexicon.engine.location}`
+  const words = lexicon.checked.get(engine) ?? new Set<string>()
+  lexicon.checked.set(engine, words)
+  return words
 }
 
 /** How replies call a dictionary file. */
@@ -288,11 +302,13 @@ export async function saveRow($: EngineInterface, lexicon: Lexicon, view: Dictio
   if (row === undefined) return view
   const { editing: _editing, ...rest } = view
   const reading = written.trim()
+  // A row's sentence holds its word as the engine is sent it: as its reading while the dictionary has it.
   if (reading === "") {
     if (row.scope === undefined) return { ...rest, note: "読みが空なので、保存しませんでした" }
     const note = await removeWord($, lexicon, row.word)
     const engineReading = (await readingsOf($, lexicon.engine, lexicon.voice, [row.word]))[0]
-    return { ...rest, rows: view.rows.map(each => (each === row ? { word: row.word, reading: engineReading, sentence: row.sentence } : each)), note: note.split("\n")[0] }
+    const sentence = row.reading === undefined ? row.sentence : row.sentence.replaceAll(row.reading, row.word)
+    return { ...rest, rows: view.rows.map(each => (each === row ? { word: row.word, reading: engineReading, sentence } : each)), note: note.split("\n")[0] }
   }
   const scope = row.scope ?? view.scope
   const loaded = await lexicon.reload()
@@ -303,13 +319,13 @@ export async function saveRow($: EngineInterface, lexicon: Lexicon, view: Dictio
   } catch (error) {
     return { ...rest, note: `保存できませんでした: ${error instanceof Error ? error.message : String(error)}` }
   }
-  await Promise.all([lexicon.reload(), noteRejected($, [], [row.word])])
+  const [now] = await Promise.all([lexicon.reload(), noteRejected($, [], [row.word])])
   // A word the dictionary read was sent as its old reading: that is what changes in the sentence.
-  if (row.scope !== undefined && row.reading !== undefined) await lexicon.sayAsIs(row.sentence.replaceAll(row.reading, reading))
-  else await lexicon.say(row.sentence)
+  const sentence = row.scope !== undefined && row.reading !== undefined ? row.sentence.replaceAll(row.reading, reading) : now.dictionary.apply(row.sentence)
+  await lexicon.sayAsIs(sentence)
   return {
     ...rest,
-    rows: view.rows.map(each => (each === row ? { ...row, reading, scope } : each)),
+    rows: view.rows.map(each => (each === row ? { ...row, reading, scope, sentence } : each)),
     note: `${row.word} を「${reading}」と読みます（${scopeName(scope, view.isRepo)}）`,
   }
 }
@@ -397,8 +413,9 @@ async function findFixes($: EngineInterface, lexicon: Lexicon, loaded: LoadedDic
     .filter(message => message.role === "assistant")
     .flatMap(message => toSentences(message.text, read).filter((sentence): sentence is string => typeof sentence === "string"))
   const rejected = await readRejected($)
+  const checked = checkedBy(lexicon)
   const candidates = candidatesIn(sentences)
-    .filter(({ word }) => loaded.dictionary.find(word) === undefined && !rejected.has(keyOf(word)) && !lexicon.checked.has(keyOf(word)))
+    .filter(({ word }) => loaded.dictionary.find(word) === undefined && !rejected.has(keyOf(word)) && !checked.has(keyOf(word)))
     .slice(0, MAX_FIX_WORDS)
   if (candidates.length === 0) return { error: "確かめる言葉がありません（この会話の英単語と漢字の言葉は、辞書にあるか、確かめたものです）" }
   const heard = await readingsOf($, lexicon.engine, lexicon.voice, candidates.map(candidate => candidate.word))
@@ -416,7 +433,7 @@ async function findFixes($: EngineInterface, lexicon: Lexicon, loaded: LoadedDic
   }
   const proposals = proposalsIn(answer.text, asked)
   const proposed = new Set(proposals.map(proposal => keyOf(proposal.word)))
-  for (const { word } of asked) if (!proposed.has(keyOf(word))) lexicon.checked.add(keyOf(word))
+  for (const { word } of asked) if (!proposed.has(keyOf(word))) checked.add(keyOf(word))
   return { proposals, asked: asked.length }
 }
 
@@ -426,31 +443,37 @@ async function findFixes($: EngineInterface, lexicon: Lexicon, loaded: LoadedDic
  * found after the pane closed are opened instead of looking again.
  */
 export async function fixCommand($: EngineInterface, lexicon: Lexicon): Promise<CommandRunResult> {
-  const shown = await read($, pane)
-  if (shown?.kind === "review" && shown.isUnseen === true) {
-    const { isUnseen: _isUnseen, ...view } = shown
-    return (await openPane($, view)) ? {} : reply(viewText(view))
+  const waiting = await read($, unseen)
+  if (waiting !== null) {
+    await update($, unseen, () => null)
+    return (await openPane($, waiting)) ? {} : reply(viewText(waiting))
   }
   const loaded = await lexicon.reload()
-  const base = baseOf(loaded)
-  const isOpen = await openPane($, { ...base, kind: "fixing" }, FIX_PANE_ROWS)
+  const fixing = { ...baseOf(loaded), kind: "fixing" as const, search: lexicon.nextSearch() }
+  const isOpen = await openPane($, fixing, FIX_PANE_ROWS)
   const found = search($, lexicon, loaded)
   if (isOpen) {
-    void found.then(result => showFound($, result, base))
+    void found.then(result => showFound($, result, fixing))
     return {}
   }
   // A pane that waits undrawn shows it once drawn, not the search going on.
-  const view = foundView(await found, base)
-  await showOnPane($, view)
+  const view = foundView(await found, fixing)
+  if (await isShowing($, fixing)) await showOnPane($, view)
   return reply(view.kind === "review" ? viewText(view) : (view.note ?? ""))
 }
 
 /** Starts the search from the words list, in the same pane and its size; the list stays free meanwhile. */
 export async function fixFromPane($: EngineInterface, lexicon: Lexicon, view: DictionaryView): Promise<void> {
   const loaded = await lexicon.reload()
-  const base = { scope: view.scope, scopes: view.scopes, isRepo: view.isRepo }
-  await showOnPane($, { ...base, kind: "fixing" })
-  void search($, lexicon, loaded).then(found => showFound($, found, base))
+  const fixing = { scope: view.scope, scopes: view.scopes, isRepo: view.isRepo, kind: "fixing" as const, search: lexicon.nextSearch() }
+  await showOnPane($, fixing)
+  void search($, lexicon, loaded).then(found => showFound($, found, fixing))
+}
+
+/** Whether the pane shows the search `fixing` opened it for still: no other list took it since. */
+async function isShowing($: EngineInterface, fixing: DictionaryView & { kind: "fixing" }): Promise<boolean> {
+  const now = await read($, pane)
+  return now?.kind === "fixing" && now.search === fixing.search
 }
 
 /** Looks for the words read wrong; a search that fails says so as what it found. */
@@ -459,25 +482,24 @@ function search($: EngineInterface, lexicon: Lexicon, loaded: LoadedDictionary):
 }
 
 /** What the search found, as the pane shows it: the proposals to review, or why there are none. */
-function foundView(found: Found, base: Pick<DictionaryView, "scope" | "scopes" | "isRepo">): DictionaryView {
+function foundView(found: Found, { scope, scopes, isRepo }: Pick<DictionaryView, "scope" | "scopes" | "isRepo">): DictionaryView {
+  const base = { scope, scopes, isRepo }
   if ("error" in found) return { ...base, kind: "fixing", note: found.error }
   if (found.proposals.length === 0) return { ...base, kind: "fixing", note: `${found.asked}語を確かめました。読み間違いは見つかりませんでした` }
   return { ...base, kind: "review", proposals: found.proposals, edits: 0, note: `${found.asked}語のうち、${found.proposals.length}語の読みが違うようです` }
 }
 
 /**
- * Shows what the search found in the pane. Where the pane closed meanwhile, a toast says it, and the
- * proposals wait for the next `/tts fix`.
+ * Shows what the search found in the pane it opened. Where the pane closed meanwhile, or shows another
+ * list since, a toast says it, and the proposals wait for the next `/tts fix`.
  */
-async function showFound($: EngineInterface, found: Found, base: Pick<DictionaryView, "scope" | "scopes" | "isRepo">): Promise<void> {
-  const view = foundView(found, base)
-  if (await isPaneOpen($)) return showOnPane($, view)
-  if (view.kind !== "review") {
-    $.ui.toast(`tts: ${view.note}`)
-    return
-  }
-  await showOnPane($, { ...view, isUnseen: true })
-  $.ui.toast(`tts: ${view.note}。/tts fix で見直せます`)
+async function showFound($: EngineInterface, found: Found, fixing: DictionaryView & { kind: "fixing" }): Promise<void> {
+  const view = foundView(found, fixing)
+  if ((await isShowing($, fixing)) && (await isPaneOpen($))) return showOnPane($, view)
+  if (view.kind === "review") {
+    await update($, unseen, () => view)
+    $.ui.toast(`tts: ${view.note}。/tts fix で見直せます`)
+  } else $.ui.toast(`tts: ${view.note}`)
 }
 
 /** The rows of the review: save, where to, then each proposal with whether it is taken. */

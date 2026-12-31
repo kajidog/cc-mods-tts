@@ -57,7 +57,11 @@ export type DictionaryView = { scope: DictionaryScope; scopes: DictionaryScope[]
       /** The row whose reading the field below the list takes; absent while none is picked. */
       editing?: number
     }
-  | { kind: "fixing" }
+  | {
+      kind: "fixing"
+      /** The search going on, whose proposals take the pane while it still shows this; absent once one ended. */
+      search?: number
+    }
   | {
       kind: "review"
       proposals: Proposal[]
@@ -65,8 +69,6 @@ export type DictionaryView = { scope: DictionaryScope; scopes: DictionaryScope[]
       edits: number
       /** The proposal last taken or left out, which the list stays on. */
       at?: number
-      /** Found once the pane had closed: the next `/tts fix` opens it, not another search. */
-      isUnseen?: boolean
     }
 )
 
@@ -146,6 +148,8 @@ declare module "claude-code" {
       picker: Picker | null
       /** What the dictionary pane `/tts dict` and `/tts fix` open shows; null before it opens. */
       dictionary: DictionaryView | null
+      /** Proposals found once the pane had closed or moved on: the next `/tts fix` opens them, not another search. */
+      dictionaryFound: (DictionaryView & { kind: "review" }) | null
       /** Private audio directory owned by the current module, cleaned on reload or exit. */
       audioDirectory: string | null
       /** Names this session on the floor other sessions share, so a reload keeps holding it. */
