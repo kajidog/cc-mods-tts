@@ -11,6 +11,7 @@ const known: Known = {
   byModel: { opus: "8" },
   models: ["fable", "opus", "sonnet", "haiku"],
   model: "claude-opus-5-5",
+  words: [{ word: "Claude", reading: "クロード" }, { word: "Claude Code", reading: "クロードコード" }, { word: "既定", reading: "きてい" }],
 }
 const offered = (before: string, word = "") => complete(before, word, known).map(row => row.text)
 
@@ -28,6 +29,12 @@ describe("complete", () => {
     expect(offered("/tts replay ")).toEqual(["select"])
   })
 
+  test("the dictionary's words are offered after /tts dict, with their reading", async () => {
+    expect(complete("/tts dict ", "cl", known)).toEqual([{ text: "Claude", description: "クロード" }])
+    expect(offered("/tts dict ")).toEqual(["Claude", "既定"])
+    expect(offered("/tts dict Claude ")).toEqual([])
+  })
+
   test("a voice is offered by its name and written as its id, for every model or for one", async () => {
     expect(offered("/tts voice ", "つむぎ")).toEqual(["8"])
     expect(offered("/tts voice ")).toEqual(["fable", "opus", "sonnet", "haiku", "3", "8"])
@@ -43,7 +50,7 @@ describe("complete", () => {
 })
 
 test("the help lists every command within 80 cells, and the hint stays on one line", async () => {
-  for (const name of ["on", "off", "stop", "replay", "voice", "speed", "volume", "mode", "summary", "engine", "pin", "unpin", "test", "config", "help"]) {
+  for (const name of ["on", "off", "stop", "replay", "voice", "speed", "volume", "mode", "summary", "engine", "pin", "unpin", "test", "dict", "fix", "config", "help"]) {
     expect(HELP).toContain(`/tts ${name}`)
   }
   // Drawn five cells in, under the command, after the name of the mod.

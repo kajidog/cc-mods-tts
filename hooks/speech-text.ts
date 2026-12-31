@@ -34,6 +34,13 @@ export const QUOTE_ENDED: unique symbol = Symbol("quote ended")
 /** What a reply turns into for a listener: its sentences, and marks where code or a table was skipped or a quote starts or ends. */
 export type Spoken = string | typeof SKIPPED_CODE | typeof SKIPPED_TABLE | typeof QUOTED | typeof QUOTE_ENDED
 
+/**
+ * Reads the words a dictionary holds in a line made speakable, before its identifiers are split
+ * into words, so that a word is found as written on screen (`maxCharsPerTurn`). None: as written.
+ */
+export type Reader = (text: string) => string
+const asWritten: Reader = text => text
+
 /** A Markdown code span: as many backticks close it as open it. */
 const CODE_SPAN = String.raw`(?<!\x60)(?<ticks>\x60+)(?!\x60)[\s\S]*?(?<!\x60)\k<ticks>(?!\x60)`
 
@@ -92,6 +99,8 @@ function unclosedComment(text: string): number {
  * arrives, and fenced code and tables are never spoken, in a quote or not.
  */
 export class SpeechSplitter {
+  constructor(private readonly read: Reader = asWritten) {}
+
   private partial = ""
   private fence: string | undefined
   /** How deep in quotes the open fence is; only a line as deep may close it. */
@@ -232,21 +241,21 @@ export class SpeechSplitter {
       this.isInComment = true
       rest = rest.slice(0, open)
     }
-    return splitSentences(toSpeakable(rest))
+    return splitSentences(toSpeakable(rest, this.read))
   }
 }
 
-/** A whole Markdown text as speakable sentences. */
-export function toSentences(text: string): Spoken[] {
-  const splitter = new SpeechSplitter()
+/** A whole Markdown text as speakable sentences, its words read by `read`. */
+export function toSentences(text: string, read: Reader = asWritten): Spoken[] {
+  const splitter = new SpeechSplitter(read)
   return [...splitter.push(text), ...splitter.flush()]
 }
 
-/** Strips the Markdown a listener should not hear from one line. */
-export function toSpeakable(line: string): string {
+/** Strips the Markdown a listener should not hear from one line; `read` reads the dictionary's words in it. */
+export function toSpeakable(line: string, read: Reader = asWritten): string {
   const text = line.trim()
   if (text.startsWith("|") || /^[-*_]{3,}$/.test(text)) return ""
-  return text
+  const shortened = text
     .replace(/^#{1,6}\s+/, "")
     .replace(/^>\s?/, "")
     .replace(LIST_MARKER, "")
@@ -261,6 +270,7 @@ export function toSpeakable(line: string): string {
     .replace(/`([^`]*)`/g, "$1")
     .replace(UUID, uuid => uuid.slice(0, 8))
     .replace(HASH, hash => hash.slice(0, 7))
+  return read(shortened)
     // Identifiers read as words: SKIPPED_CODE, maxCharsPerTurn. A capital after one lowercase
     // letter (iPhone, dB) or after capitals (URLs, SQLite, WSLg) is part of a name, not a word break.
     .replace(/_+/g, " ")

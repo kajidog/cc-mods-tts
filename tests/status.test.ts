@@ -23,6 +23,7 @@ const usual: Status = {
   voice: { now: "ずんだもん ノーマル", model: undefined, common: "ずんだもん ノーマル", byModel: [] },
   player: "ffplay（自動で選んだもの）",
   failure: undefined,
+  dictionary: { user: 0, repo: 0, isRepo: true },
 }
 const said = (status: Partial<Status> = {}, set: Partial<Record<string, unknown>> = {}) =>
   statusText({ ...usual, ...status, config: toConfig({ ...options, ...set } as PluginOptions) })
@@ -37,6 +38,7 @@ describe("statusText", () => {
       "  声              ずんだもん ノーマル",
       "  再生プレイヤー  ffplay（自動で選んだもの）",
       "  フォルダの固定  なし（/tts pin で、ここだけのエンジンと声にできます）",
+      "  読みの辞書      なし（/tts dict で、読み方を登録できます）",
       "",
       "主な設定（全フォルダ共通。変えるときは /tts config）",
       "  読むもの                    stream: 返答を一文ずつ、流れてくるそばから",
@@ -51,6 +53,12 @@ describe("statusText", () => {
       "",
       "コマンドの一覧は /tts help",
     ])
+  })
+
+  test("counts the words of the dictionary here, by the file that holds them", async () => {
+    const line = (dictionary: Status["dictionary"]) => said({ dictionary }).split("\n").find(each => each.includes("読みの辞書"))
+    expect(line({ user: 10, repo: 2, isRepo: true })).toBe("  読みの辞書      12語（全フォルダ共通 10、このリポジトリ 2。/tts dict で直す）")
+    expect(line({ user: 0, repo: 3, isRepo: false })).toBe("  読みの辞書      3語（このフォルダ 3。/tts dict で直す）")
   })
 
   test("opens with whether it is reading, or what it waits for", async () => {

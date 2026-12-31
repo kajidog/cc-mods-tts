@@ -29,6 +29,49 @@ export type Picker = {
   model?: string
 }
 
+/** Which dictionary file a word is kept in: the one every directory reads, or this repository's (this folder's outside one). */
+export type DictionaryScope = "user" | "repo"
+
+/**
+ * A word the dictionary pane lists, from a sentence read lately: `reading` is how it is read now,
+ * by the dictionary where `scope` names the file holding it, else as the engine says (absent where
+ * the engine does not say).
+ */
+export type DictionaryRow = { word: string; reading?: string; scope?: DictionaryScope; sentence: string }
+
+/** A reading the model proposes for a word read wrong: `heard`, how the engine read it; `isTaken`, whether it is saved. */
+export type Proposal = { word: string; heard?: string; reading: string; isTaken: boolean }
+
+/**
+ * What the dictionary pane shows: the words of what was read lately (`words`), the model looking
+ * for words read wrong (`fixing`), or what it proposes (`review`). `scope` is where a word is saved,
+ * one of `scopes`, the files there are here; `isRepo`, whether this folder is in a repository;
+ * `note`, what the last step said.
+ */
+export type DictionaryView = { scope: DictionaryScope; scopes: DictionaryScope[]; isRepo: boolean; note?: string } & (
+  | {
+      kind: "words"
+      /** The last sentence read, and how the engine read it. */
+      last?: { text: string; reading?: string }
+      rows: DictionaryRow[]
+      /** The row whose reading the field below the list takes; absent while none is picked. */
+      editing?: number
+    }
+  | {
+      kind: "fixing"
+      /** The search going on, whose proposals take the pane while it still shows this; absent once one ended. */
+      search?: number
+    }
+  | {
+      kind: "review"
+      proposals: Proposal[]
+      /** Counts the readings written in the field below the list, which is drawn empty again after each. */
+      edits: number
+      /** The proposal last taken or left out, which the list stays on. */
+      at?: number
+    }
+)
+
 /**
  * What this session is saying, for another mod to show; tts itself draws only that it waits, under an answer.
  * idle: nothing left to say. preparing: the next sentence is being synthesized.
@@ -103,6 +146,10 @@ declare module "claude-code" {
     tts: {
       /** The picker a `/tts` command without a value opened last; null before any. */
       picker: Picker | null
+      /** What the dictionary pane `/tts dict` and `/tts fix` open shows; null before it opens. */
+      dictionary: DictionaryView | null
+      /** Proposals found once the pane had closed or moved on: the next `/tts fix` opens them, not another search. */
+      dictionaryFound: (DictionaryView & { kind: "review" }) | null
       /** Private audio directory owned by the current module, cleaned on reload or exit. */
       audioDirectory: string | null
       /** Names this session on the floor other sessions share, so a reload keeps holding it. */

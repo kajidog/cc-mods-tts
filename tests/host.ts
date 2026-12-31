@@ -29,13 +29,44 @@ export function host(on: On, blockedInput?: string, isWindows = false) {
       for (const resolve of unblocked.splice(0)) resolve()
     },
   }
-  // Where the session runs, the repository holding it, and what `$.store` keeps across sessions; a test changes them.
-  const place = { root: "/review", repo: undefined as string | undefined }
+  // Where the session runs, the repository holding it (`checkout`, the worktree it runs in, where that is
+  // another), the home folder, and what `$.store` keeps across sessions; a test changes them.
+  const place = { root: "/review", repo: undefined as string | undefined, checkout: undefined as string | undefined, home: undefined as string | undefined }
   const stored = new Map<string, unknown>()
   on("session.start", () => ({ cwd: "/review" }))
   on("session.root", () => ({ value: place.root }))
   on("session.repo", () => ({ value: place.repo === undefined ? null : { root: place.repo, remote: null, internal: false, name: null } }))
-  on("env.get", () => ({ value: isWindows ? "Windows_NT" : undefined }))
+  on("env.get", (_, e) => ({ value: (e.name === "HOME" || e.name === "USERPROFILE" ? place.home : undefined) ?? (isWindows ? "Windows_NT" : undefined) }))
+  on("vcs.detect", () => {
+    const root = place.checkout ?? place.repo
+    return root === undefined ? null : { vcs: "git", root, mainRoot: place.repo ?? root, revision: null, branch: null, defaultBranch: null, remote: null }
+  })
+  // Files read and written through Claude Code, the dictionary's, by their path with `/` for separators and
+  // no drive: the engine resolves a path as the machine running the test does. A test writes one to start from.
+  const files = new Map<string, string>()
+  const versions = new Map<string, number>()
+  let written = 0
+  const fileOf = (path: string) => path.replaceAll("\\", "/").replace(/^[A-Za-z]:/, "")
+  const missing = (path: string) => Object.assign(new Error(`ENOENT: no such file, ${path}`), { code: "ENOENT" })
+  on("fs.stat", (_, e) => {
+    const text = files.get(fileOf(e.path))
+    if (text === undefined) throw missing(e.path)
+    const version = versions.get(fileOf(e.path)) ?? 1
+    return { value: { kind: "file" as const, size: text.length, mtimeMs: version, isLink: false, version } }
+  })
+  on("fs.read", (_, e) => {
+    const text = files.get(fileOf(e.path))
+    if (text === undefined) throw missing(e.path)
+    return { value: text }
+  })
+  on("fs.write", (_, e) => {
+    const file = fileOf(e.path)
+    const version = files.has(file) ? (versions.get(file) ?? 1) : 0
+    if (e.ifVersion !== undefined && e.ifVersion !== version) return { value: { isSet: false, version } }
+    files.set(file, e.text)
+    versions.set(file, ++written + 1)
+    return { value: e.ifVersion === undefined ? undefined : { isSet: true, version: written + 1 } }
+  })
   on("session.end", (_, e) => ({ sessionId: e.sessionId }))
   on("classic.SessionStart", () => ({}))
   on("store.get", (_, e) => ({ value: stored.get(e.key) }))
@@ -158,7 +189,12 @@ export function host(on: On, blockedInput?: string, isWindows = false) {
     return { value: { code: 0, signal: null } }
   })
   return {
-    commands, processes, started, cancelled, floor, clock, engine, statuses, toasts, placed, audio, removed, place, stored, menu,
+    commands, processes, started, cancelled, floor, clock, engine, statuses, toasts, placed, audio, removed, place, stored, menu, files,
+    /** Writes a file as an editor or another session does, outside the mod. */
+    edit: (path: string, text: string) => {
+      files.set(path, text)
+      versions.set(path, ++written + 1)
+    },
     /** Waits until synthesis and playback stop asking the host for anything. */
     idle: async () => {
       for (let seen = -1; seen !== commands.length + processes.length + removed.length;) {

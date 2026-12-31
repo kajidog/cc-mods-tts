@@ -33,6 +33,8 @@ export type Status = {
   player: string | undefined
   /** What the last sentence failed with, until one is read. */
   failure: string | undefined
+  /** How many words the dictionary files here hold, in effect; `isRepo`, whether this folder is in a repository. */
+  dictionary: { user: number; repo: number; isRepo: boolean }
 }
 
 /**
@@ -49,6 +51,7 @@ export function statusText(status: Status): string {
     ...(voice === undefined ? [] : [["声", voiceLines(voice)] as [string, string]]),
     [TITLES.player, status.player ?? noted(...NO_PLAYER)],
     ["フォルダの固定", pinLine(status)],
+    ["読みの辞書", dictionaryLine(status.dictionary)],
     ...(failure === undefined ? [] : [["直前の失敗", shorten(failure, 200)] as [string, string]]),
   ]
   const shared: [string, string][] = [
@@ -124,6 +127,12 @@ function voiceLines({ now, model, common, byModel }: VoiceInUse): string {
   if (byModel.length === 0) return now
   const others = [...byModel.filter(([name]) => name !== model), ...(model === undefined ? [] : [["ほかのモデル", common] as const])]
   return [`${now}（${model === undefined ? COMMON_VOICE : `いまのモデル ${model} 専用の声`}）`, ...others.map(([name, voice]) => `${name}: ${voice}`)].join("\n")
+}
+
+function dictionaryLine({ user, repo, isRepo }: Status["dictionary"]): string {
+  if (user + repo === 0) return "なし（/tts dict で、読み方を登録できます）"
+  const parts = [...(user === 0 ? [] : [`全フォルダ共通 ${user}`]), ...(repo === 0 ? [] : [`${isRepo ? "このリポジトリ" : "このフォルダ"} ${repo}`])]
+  return `${user + repo}語（${parts.join("、")}。/tts dict で直す）`
 }
 
 function pinLine({ directory, pinned }: Status): string {
