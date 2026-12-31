@@ -1,5 +1,5 @@
 import type { Notices } from "./config"
-import { type Spoken, toSentences } from "./speech-text"
+import { type Reader, type Spoken, toSentences } from "./speech-text"
 
 /** Tools whose call itself opens a dialog for the person; the rest open one only to ask permission. */
 export const DIALOG_TOOLS: ReadonlySet<string> = new Set(["AskUserQuestion", "ExitPlanMode"])
@@ -31,7 +31,8 @@ export function waitingNotice(waitingFor: string | undefined, notices: Notices):
   }
 }
 
-export function dialogSpeech(tool: string, input: unknown, notices: Notices): DialogSpeech {
+/** What is said as `tool` opens a dialog; `read` reads the dictionary's words in what it reads of the call. */
+export function dialogSpeech(tool: string, input: unknown, notices: Notices, read?: Reader): DialogSpeech {
   const fields = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>
   switch (tool) {
     case "AskUserQuestion": {
@@ -39,13 +40,13 @@ export function dialogSpeech(tool: string, input: unknown, notices: Notices): Di
       // Several questions are counted, not read: the dialog shows them one at a time.
       if (questions.length > 1) return { notice: notices.questions.replaceAll("{n}", String(questions.length)), detail: [] }
       const question = questions[0]?.question
-      return { notice: notices.question, detail: notices.question !== "" && typeof question === "string" ? toSentences(question) : [] }
+      return { notice: notices.question, detail: notices.question !== "" && typeof question === "string" ? toSentences(question, read) : [] }
     }
     case "ExitPlanMode":
       return { notice: notices.plan, detail: [] }
     case "Bash": {
       const { description } = fields
-      return { notice: notices.command, detail: notices.command !== "" && typeof description === "string" ? toSentences(description) : [] }
+      return { notice: notices.command, detail: notices.command !== "" && typeof description === "string" ? toSentences(description, read) : [] }
     }
     default:
       return { notice: notices.tool, detail: [] }

@@ -58,6 +58,14 @@ export type LoadedEngine = {
    * WAV (an older version without the endpoint), the mod reads with `synthesis` instead.
    */
   stream?: (text: string, voice?: string) => Step[]
+  /**
+   * How the engine says it reads a text, where it can: the URL a POST asks it at (VOICEVOX's audio
+   * query), and the reading in katakana its answer gives. `/tts dict` shows it beside each word.
+   */
+  reading?: {
+    url: (text: string, voice?: string) => string
+    parse: (body: string) => string | undefined
+  }
   /** What `/tts voice` lists and sets; absent for an engine without voices. */
   voices?: {
     url: string

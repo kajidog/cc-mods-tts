@@ -1,13 +1,38 @@
 import { atom, read, update } from "claude-code"
 import type { CommandRunResult, EngineInterface, Register, SessionState as SessionActivity } from "claude-code"
 
-import type { AnswerRow, AnswerRows, EngineState, PickerOption, SpeechState, Tts } from "../types"
+import type { AnswerRow, AnswerRows, DictionaryView, EngineState, PickerOption, SpeechState, Tts } from "../types"
 
 import { Channel } from "./channel"
 import { noted } from "./columns"
 import { ARGUMENT_HINT, complete, DESCRIPTION, HELP } from "./commands"
 import { type Notices, toConfig } from "./config"
 import { describeRow } from "./config-rows"
+import type { Word } from "./dictionary"
+import {
+  DICTIONARY_PANE,
+  dictionaryCommand,
+  editProposal,
+  FIX_ROW,
+  fixCommand,
+  fixFromPane,
+  type Lexicon,
+  PROPOSAL_ROW,
+  pickWord,
+  proposalOptions,
+  readDictionaryPane,
+  SAVE_ROW,
+  SCOPE_ROW,
+  saveProposals,
+  saveRow,
+  showOnPane,
+  switchScope,
+  toggleProposal,
+  viewText,
+  WORD_ROW,
+  wordOptions,
+} from "./dictionary-control"
+import { dictionaryPaths, loadDictionary, type LoadedDictionary, NO_DICTIONARY, readingsOf } from "./dictionary-files"
 import {
   checkEngine,
   checkUsed,
@@ -72,7 +97,7 @@ import { SpeechProcess } from "./process"
 import { currentValue } from "./settings"
 import { NO_PLAYER, shortPath, statusText } from "./status"
 import { SUMMARY_PROMPT, SummaryFilter, summaryOf } from "./summary"
-import { capLength, QUOTE_ENDED, QUOTED, SKIPPED_CODE, SKIPPED_TABLE, type Spoken, SpeechSplitter, toSentences } from "./speech-text"
+import { capLength, QUOTE_ENDED, QUOTED, type Reader, SKIPPED_CODE, SKIPPED_TABLE, type Spoken, SpeechSplitter, toSentences } from "./speech-text"
 import { refusalOf } from "./values"
 
 /** Which notice notify mode says as a turn ends; an interrupted turn stays silent. */
@@ -105,6 +130,10 @@ const FLOOR_HEARTBEAT_MS = 10_000
 const FLOOR_YIELD_CHECK_MS = 2_000
 /** A last sentence longer than this is not said after the cut: a long line without a stop is no question. */
 const MAX_TAIL = 300
+/** How many sentences read lately `/tts dict` takes its words from. */
+const MAX_HEARD = 30
+/** How many of the dictionary's words read lately `/tts dict` remembers. */
+const MAX_READ_WORDS = 30
 
 /**
  * How much of one model response has been queued; past the limit the rest is dropped,
@@ -263,6 +292,8 @@ export const register: Register = (on, options) => {
   let recheckEngine = () => {}
   // Set by session.start: has `/config` ask again how its rows read, which goes by the pin in effect.
   let refreshRows = () => {}
+  // Set by session.start: reads the dictionary files again where they changed, for what `$.tts` is asked to say.
+  let reloadDictionary = () => Promise.resolve(NO_DICTIONARY)
   // The voice the engine in use was last checked with: the model in use's, which may be all the engine needs.
   let checkedVoice: string | undefined
   /** Notes the model in use; where its voice is another, the engine is checked again with it. */
@@ -275,6 +306,48 @@ export const register: Register = (on, options) => {
   let refusedStream: LoadedEngine | undefined
   // Refusals since the engine last streamed: one alone may be an error of the moment.
   let streamRefusals = { engine: undefined as LoadedEngine | undefined, count: 0 }
+
+  // The pronunciation dictionary in effect where the session runs, as its files held it when last read.
+  let loaded: LoadedDictionary = NO_DICTIONARY
+  // Reloads run one after another, so an older one never lands after a newer.
+  let reloads = Promise.resolve(NO_DICTIONARY)
+  /** Reads the dictionary files with `read` once the reloads before it are done, and takes up what it read. */
+  const reloadBy = (read: (last: LoadedDictionary) => Promise<LoadedDictionary>): Promise<LoadedDictionary> => {
+    reloads = reloads.then(() => read(loaded)).then(
+      now => (loaded = now),
+      () => loaded,
+    )
+    return reloads
+  }
+  // The sentences read lately as sent to the engine, oldest first, and the dictionary's words read in
+  // them: `/tts dict` lists their words, with how each is read.
+  const heard: string[] = []
+  const readWords: Word[] = []
+  // The words the model found read right in this session: `/tts fix` does not ask about them again.
+  const checkedWords = new Set<string>()
+  const hear = (text: string) => {
+    const at = heard.indexOf(text)
+    if (at >= 0) heard.splice(at, 1)
+    heard.push(text)
+    if (heard.length > MAX_HEARD) heard.shift()
+  }
+  /** Reads the dictionary's words in a line made speakable, noting the ones read. */
+  const readAloud: Reader = text =>
+    loaded.dictionary.apply(text, word => {
+      const at = readWords.findIndex(each => each.word === word.word)
+      if (at >= 0) readWords.splice(at, 1)
+      readWords.push(word)
+      if (readWords.length > MAX_READ_WORDS) readWords.shift()
+    })
+  // The notices as said, the dictionary's words read in them: worked out again once either changes.
+  let readNotices: { from: Notices; by: LoadedDictionary; said: Notices } | undefined
+  const notices = (): Notices => {
+    if (readNotices?.from !== config.notices || readNotices.by !== loaded) {
+      const said = Object.fromEntries(Object.entries(config.notices).map(([key, text]) => [key, loaded.dictionary.apply(text)])) as Notices
+      readNotices = { from: config.notices, by: loaded, said }
+    }
+    return readNotices.said
+  }
 
   /** Rebuilds the engines from the options with this directory's pin laid over them. */
   const applyPins = (stored: Pins) => {
@@ -355,12 +428,12 @@ export const register: Register = (on, options) => {
     const quoting: { lead?: string } = budget ?? {}
     for (const text of spoken) {
       if (text === QUOTED || text === QUOTE_ENDED) {
-        quoting.lead = text === QUOTED ? config.notices.quote : undefined
+        quoting.lead = text === QUOTED ? notices().quote : undefined
         continue
       }
       // The code and table notices are the mod's, not the response's: they use no budget and are never the last sentence.
       if (text === SKIPPED_CODE || text === SKIPPED_TABLE) {
-        const notice = text === SKIPPED_CODE ? config.notices.code : config.notices.table
+        const notice = text === SKIPPED_CODE ? notices().code : notices().table
         if (budget?.isCut !== true && notice !== "") {
           say((quoting.lead ?? "") + notice, origin)
           quoting.lead = undefined
@@ -372,7 +445,7 @@ export const register: Register = (on, options) => {
         const length = Array.from(text).length
         if (!budget.isCut && budget.spoken + length > config.maxCharsPerTurn) {
           budget.isCut = true
-          say(config.notices.cut, origin)
+          say(notices().cut, origin)
         }
         // Each skipped sentence may be the last, so the one that passes the limit counts too.
         // The quote notice stays for the quote's later sentences, any of which may be the last.
@@ -382,6 +455,7 @@ export const register: Register = (on, options) => {
         }
         budget.spoken += length
       }
+      hear(text)
       say(quote + text, origin)
       quoting.lead = undefined
     }
@@ -421,13 +495,40 @@ export const register: Register = (on, options) => {
   /** Reads `text` again from the start, whole, in the voice of `model` (the model in use when unknown): whatever is being read stops. */
   const replay = async (text: string, model = currentModel) => {
     await stop()
-    enqueue(toSentences(text), undefined, { ...NOTICE, model })
+    enqueue(toSentences(text, readAloud), undefined, { ...NOTICE, model })
   }
+
+  /**
+   * What the dictionary commands go by, `reload` reading the files with the `$` of the hook at hand.
+   * A word or a sentence they say is heard alone, and is no sentence read lately.
+   */
+  const lexiconWith = (reload: () => Promise<LoadedDictionary>, home?: string): Lexicon => ({
+    reload,
+    engine,
+    engineName: config.engine,
+    voice: voiceOf(engine, currentModel),
+    heard,
+    readWords,
+    checked: checkedWords,
+    home,
+    fixModel: config.fixModel === "session" ? (currentModel ?? "haiku") : config.fixModel,
+    say: async text => {
+      await stop()
+      for (const sentence of toSentences(text, readAloud)) if (typeof sentence === "string") say(sentence, noticeOrigin())
+    },
+    sayAsIs: async text => {
+      await stop()
+      say(text, noticeOrigin())
+    },
+  })
 
   /** Ends a response: past the limit, says its last sentence after the cut notice. */
   const finishResponse = (budget: Budget) => {
     // The tail keeps its quote notice, which, like every notice, its length does not count.
-    if (budget.tail !== undefined && Array.from(budget.tail.text).length <= MAX_TAIL) say(budget.tail.quote + budget.tail.text, budget)
+    if (budget.tail !== undefined && Array.from(budget.tail.text).length <= MAX_TAIL) {
+      hear(budget.tail.text)
+      say(budget.tail.quote + budget.tail.text, budget)
+    }
     budget.tail = undefined
   }
 
@@ -436,10 +537,12 @@ export const register: Register = (on, options) => {
     const built = await next(e)
     const tts: Tts = {
       speak: async ({ text, interrupt }) => {
+        // Read first, so that whether the session is on or ending is known as it is once they are read.
+        await reloadDictionary()
         if (!isEnabled) return { isQueued: false, reason: "off" }
         // Speech asked for before the session starts waits for it; once it is ending, its directory is being removed.
         if (isEnded) return { isQueued: false, reason: "ended" }
-        const texts = toSentences(text)
+        const texts = toSentences(text, readAloud)
         if (!texts.some(isSpoken)) return { isQueued: false, reason: "empty" }
         // Queued before the stop is awaited: a later call made meanwhile is said after this one, not before.
         const stopped = interrupt === true ? stopResponse() : undefined
@@ -461,6 +564,8 @@ export const register: Register = (on, options) => {
     const found = await readPlace($, place)
     place = found.place
     applyPins(found.pins)
+    reloadDictionary = () => reloadBy(last => dictionaryHere($, place.root, isWindows, last))
+    await reloadDictionary()
     player = config.player === "auto" ? (await $.process.run(findPlayerCommand(isWindows))).stdout.trim() || undefined : config.player
     if (player === undefined) $.ui.toast(`tts: ${NO_PLAYER.join("。")}`)
 
@@ -964,12 +1069,14 @@ export const register: Register = (on, options) => {
     isEnded = false
     await update($, floorId, () => floorName)
     republishState()
+    await reloadBy(last => dictionaryHere($, place.root, isWindows, last))
     return next(e)
   }).catch(($, e, next) => next(e))
 
   on("command.run", { command: "tts" }, async ($, e) => {
     // A pin set by another session, or a directory moved to since, is in effect from here on.
     moveTo(await readPlace($, place))
+    await reloadBy(last => dictionaryHere($, place.root, isWindows, last))
     const [action = "", ...rest] = e.args.trim().split(/\s+/)
     switch (action) {
       case "": {
@@ -992,6 +1099,11 @@ export const register: Register = (on, options) => {
           voice,
           player: config.player === "auto" && player !== undefined ? `${player}（自動で選んだもの）` : player,
           failure,
+          dictionary: {
+            user: loaded.dictionary.words.filter(word => word.scope === "user").length,
+            repo: loaded.dictionary.words.filter(word => word.scope === "repo").length,
+            isRepo: loaded.paths.isRepo,
+          },
         }))
       }
       case "on": {
@@ -1007,13 +1119,23 @@ export const register: Register = (on, options) => {
         await stop()
         return reply("止めました。次のターンからまた読みます")
       case "test": {
-        const texts = toSentences(e.args.trim().replace(/^test(?:\s+|$)/, "") || "読み上げのテストです。")
+        const texts = toSentences(e.args.trim().replace(/^test(?:\s+|$)/, "") || "読み上げのテストです。", readAloud)
         if (texts.length === 0) return reply("読む文がありません（コードブロック・表・URL は読みません）")
         // Queued before the engine is checked, so that the sound does not wait for the check.
         enqueue(texts)
-        const [problem, ...fixes] = await troubleNow($, here())
+        const sentences = texts.filter((text): text is string => typeof text === "string")
+        const [[problem, ...fixes], readings] = await Promise.all([
+          troubleNow($, here()),
+          readingsOf($, engine, voiceOf(engine, currentModel), sentences),
+        ])
         if (problem !== undefined) return reply(noted(problem, ...fixes))
-        return reply(noted(`テストの文を ${config.engine} で読みます`, ...(engine.note === undefined ? [] : [engine.note])))
+        // How the engine reads it, where it says: a word read wrong is fixed with /tts dict.
+        const readAs = readings.filter((reading): reading is string => reading !== undefined)
+        return reply(noted(
+          `テストの文を ${config.engine} で読みます`,
+          ...(engine.note === undefined ? [] : [engine.note]),
+          ...(readAs.length === 0 ? [] : [`読み: ${readAs.join(" ")}`]),
+        ))
       }
       case "replay": {
         const messages = await $.session.messages()
@@ -1075,6 +1197,12 @@ export const register: Register = (on, options) => {
         const unpinned = pin.directory === place.root ? "固定" : `${pin.directory} の固定`
         return reply(`${unpinned}をやめました: ${previous} → ${await engineAndVoice($, here())}`)
       }
+      case "dict":
+      case "fix": {
+        const home = await (isWindows ? $.env.get("USERPROFILE") : $.env.get("HOME")).catch(() => undefined)
+        const lexicon = lexiconWith(() => reloadBy(last => dictionaryHere($, place.root, isWindows, last)), home)
+        return action === "fix" ? fixCommand($, lexicon) : dictionaryCommand($, lexicon, e.args.trim().replace(/^dict(?:\s+|$)/, ""))
+      }
       case "config":
         // Opened for the person at this terminal; while a turn runs, Claude Code would hold it back until the turn ends.
         return openConfig($, e.origin.kind === "composer" && !isTurnRunning)
@@ -1123,6 +1251,105 @@ export const register: Register = (on, options) => {
     )
   })
 
+  // The dictionary pane `/tts dict` and `/tts fix` open: a word picked is heard, then given its reading in
+  // the field below the list; the model's proposals are taken or left out, then saved together.
+  on("ui.render", { component: "Pane", requestId: DICTIONARY_PANE }, async ($, e) => {
+    const view = await readDictionaryPane($)
+    const { Box, Text, Select, Input } = $.ui.resolve(e)
+    if (view === null) return <Text dimColor>辞書の一覧はありません。/tts dict で開きます</Text>
+    if (e.surface === "mobile" || view.kind === "fixing") {
+      const hint = view.kind === "fixing" && view.note === undefined ? "数十秒かかることがあります。Esc で閉じる" : "Esc で閉じる"
+      return (
+        <Box flexDirection="column">
+          <Text>{viewText(view)}</Text>
+          {e.surface !== "mobile" && <Text dimColor>{hint}</Text>}
+        </Box>
+      )
+    }
+    const lexicon = lexiconWith(() => reloadBy(last => dictionaryHere($, place.root, isWindows, last)))
+    const show = (next: DictionaryView) => showOnPane($, next)
+    const focus = (key: string) => $.ui.focus({ requestId: DICTIONARY_PANE, key }).catch(() => undefined)
+    // What the pane shows as a key or the field acts on it: the draw may be behind.
+    const current = async <K extends DictionaryView["kind"]>(kind: K) => {
+      const now = await readDictionaryPane($)
+      return now?.kind === kind ? (now as DictionaryView & { kind: K }) : undefined
+    }
+    if (view.kind === "words") {
+      const row = view.editing === undefined ? undefined : view.rows[view.editing]
+      return (
+        <Box flexDirection="column">
+          <Text dimColor>言葉を選んで Enter で聞き、下の欄に読みを書いて Enter で保存。Esc で閉じる</Text>
+          {view.last !== undefined && <Text>{`直前の文: ${view.last.text}`}</Text>}
+          {view.last?.reading !== undefined && <Text dimColor>{`読み: ${view.last.reading}`}</Text>}
+          <Select
+            key="words"
+            options={wordOptions(view)}
+            value={view.editing === undefined ? undefined : `${WORD_ROW}${view.editing}`}
+            autoFocus
+            onSelect={async picked => {
+              const now = await current("words")
+              if (now === undefined) return
+              if (picked === FIX_ROW) return fixFromPane($, lexicon, now)
+              if (picked === SCOPE_ROW) return show(switchScope(now))
+              const next = await pickWord(lexicon, now, Number(picked.slice(WORD_ROW.length)))
+              await show(next)
+              if (next.kind === "words" && next.editing !== undefined) await focus(`reading-${next.editing}`)
+            }}
+          />
+          {row !== undefined && (
+            <Input
+              key={`reading-${view.editing}`}
+              label={`${row.word} の読み: `}
+              value={row.reading ?? ""}
+              placeholder="カタカナかひらがなで。空にすると辞書から消します"
+              submitLabel="保存"
+              onSubmit={async written => {
+                const now = await current("words")
+                if (now === undefined) return
+                await show(await saveRow($, lexicon, now, written))
+                await focus("words")
+              }}
+            />
+          )}
+          {view.note !== undefined && <Text dimColor>{view.note}</Text>}
+        </Box>
+      )
+    }
+    return (
+      <Box flexDirection="column">
+        <Text dimColor>Enter で ☑ と ☐ を切り替え。読みを変えるなら下の欄に「言葉=読み」。Esc で閉じる</Text>
+        <Select
+          key="proposals"
+          options={proposalOptions(view)}
+          value={view.at === undefined ? undefined : `${PROPOSAL_ROW}${view.at}`}
+          autoFocus
+          onSelect={async picked => {
+            const now = await current("review")
+            if (now === undefined) return
+            if (picked === SCOPE_ROW) return show(switchScope(now))
+            if (picked !== SAVE_ROW) return show(toggleProposal(now, Number(picked.slice(PROPOSAL_ROW.length))))
+            await $.ui.close({ id: DICTIONARY_PANE })
+            const said = await saveProposals($, lexicon, now)
+            $.ui.toast(`tts: ${said.replaceAll("\n→ ", "。")}`)
+          }}
+        />
+        <Input
+          key={`edit-${view.edits}`}
+          label="読みを変える: "
+          placeholder="言葉=読み（例: Claude=クロード）"
+          submitLabel="反映"
+          onSubmit={async written => {
+            const now = await current("review")
+            if (now === undefined) return
+            await show(editProposal(now, written))
+            await focus("proposals")
+          }}
+        />
+        {view.note !== undefined && <Text dimColor>{view.note}</Text>}
+      </Box>
+    )
+  })
+
   // The words after `/tts` are completed as they are typed; the voices, once the engine has listed them.
   on("prompt.autocomplete", { text: /^\/tts\s/ }, async ($, e, next) => {
     const beneath = await next(e)
@@ -1147,6 +1374,7 @@ export const register: Register = (on, options) => {
       byModel,
       models: voices === undefined ? [] : modelNames(byModel, currentModel),
       model: currentModel,
+      words: loaded.dictionary.words,
     })
     return { suggestions: [...beneath.suggestions, ...suggestions] }
   }).catch(($, e, next) => next(e))
@@ -1170,8 +1398,9 @@ export const register: Register = (on, options) => {
 
   on("prompt.submit", async ($, e, next) => {
     if (config.interruptOnPrompt) await stop()
-    // The reply is read as the directory it is written in has it.
+    // The reply is read as the directory it is written in has it, its dictionary as its files hold it now.
     moveTo(await readPlace($, place))
+    await reloadBy(last => dictionaryHere($, place.root, isWindows, last))
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -1221,16 +1450,17 @@ export const register: Register = (on, options) => {
         // Only this turn's speech gives way: an earlier turn's answer still playing reads on before this one.
         await skipTurnSpeech()
         const budget: Budget = { spoken: 0, isCut: false, priority: ANSWER_PRIORITY, model: currentModel }
-        enqueue(toSentences(answerText(e.answer)), budget)
+        enqueue(toSentences(answerText(e.answer), readAloud), budget)
         finishResponse(budget)
       }
       if (config.mode === "final" && e.reason === "answer" && !isDropped) {
         const budget: Budget = { spoken: 0, isCut: false, priority: ANSWER_PRIORITY, model: currentModel }
-        enqueue(toSentences(answerText(e.answer)), budget)
+        enqueue(toSentences(answerText(e.answer), readAloud), budget)
         finishResponse(budget)
       }
       const notice = TURN_NOTICES[e.reason]
-      if (config.mode === "notify" && notice !== undefined && config.notices[notice] !== "") enqueue([config.notices[notice]])
+      // Said as it is: a notice is no sentence read lately for /tts dict to list.
+      if (config.mode === "notify" && notice !== undefined && notices()[notice] !== "") say(notices()[notice], noticeOrigin())
     }
     const completed = await next(e)
     // Placed once the turn has ended, so the row comes after everything the turn wrote.
@@ -1286,7 +1516,7 @@ export const register: Register = (on, options) => {
   on("tool.call", async ($, e, next) => {
     if (isEnabled && DIALOG_TOOLS.has(e.tool)) {
       await stop()
-      const { notice, detail } = dialogSpeech(e.tool, e, config.notices)
+      const { notice, detail } = dialogSpeech(e.tool, e, notices(), readAloud)
       queueNotice(notice)
       enqueue(detail)
     }
@@ -1297,7 +1527,7 @@ export const register: Register = (on, options) => {
   on("classic.PermissionRequest", async ($, e, next) => {
     if (isEnabled && !DIALOG_TOOLS.has(e.tool_name)) {
       await stop()
-      const { notice, detail } = dialogSpeech(e.tool_name, e.tool_input, config.notices)
+      const { notice, detail } = dialogSpeech(e.tool_name, e.tool_input, notices(), readAloud)
       queueNotice(notice)
       enqueue(detail)
     }
@@ -1309,7 +1539,7 @@ export const register: Register = (on, options) => {
   on("session.state", async ($, e, next) => {
     const isNewWait = e.status === "waiting" && (activity.status !== "waiting" || activity.waitingFor !== e.waitingFor)
     activity = { status: e.status, waitingFor: e.waitingFor }
-    const notice = isNewWait ? waitingNotice(e.waitingFor, config.notices) : undefined
+    const notice = isNewWait ? waitingNotice(e.waitingFor, notices()) : undefined
     if (isEnabled && notice !== undefined && notice !== "") {
       await stop()
       queueNotice(notice)
@@ -1323,6 +1553,8 @@ export const register: Register = (on, options) => {
     if (e.agentId === undefined) {
       responseCount += 1
       useModel(e.model)
+      // A file changed since is read for the sentences after: the response does not wait for it.
+      void reloadBy(last => dictionaryHere($, place.root, isWindows, last))
     }
     if (!isEnabled || config.mode !== "stream" || e.agentId !== undefined) return yield* stream
 
@@ -1331,7 +1563,7 @@ export const register: Register = (on, options) => {
     const budget: Budget = { spoken: 0, isCut: false, step: ++stepCount, priority: STREAM_PRIORITY, model: e.model }
     // Text of the response before waits as text before a tool call from now on.
     refreshWait()
-    const splitter = new SpeechSplitter()
+    const splitter = new SpeechSplitter(readAloud)
     // A response opening with a summary line is heard as that line alone.
     const summary = config.summary ? new SummaryFilter() : undefined
     const responseGeneration = generation
@@ -1388,6 +1620,12 @@ async function prepareDirectory($: EngineInterface, isWindows: boolean): Promise
   const directory = created.stdout.trim()
   await update($, audioDirectory, () => directory)
   return directory
+}
+
+/** The dictionary as the files for `root` hold them now: their paths are worked out again where the session moved. */
+async function dictionaryHere($: EngineInterface, root: string, isWindows: boolean, last: LoadedDictionary): Promise<LoadedDictionary> {
+  const paths = last.paths.root === root ? last.paths : await dictionaryPaths($, root, isWindows)
+  return loadDictionary($, paths, last)
 }
 
 function messageOf(error: unknown): string {

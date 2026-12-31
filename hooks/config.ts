@@ -70,6 +70,8 @@ export type TtsConfig = {
   modelPrompt: string
   /** Ask for a summary line on long answers, and read only it where an answer has one. */
   summary: boolean
+  /** The model `/tts fix` asks: an alias, or `session` for the one the conversation runs on. */
+  fixModel: string
   notices: Notices
 }
 
@@ -91,6 +93,7 @@ export function toConfig(options: PluginOptions): TtsConfig {
     replayButton: options.replayButton !== false,
     modelPrompt: String(options.modelPrompt ?? "").trim(),
     summary: options.summary === true,
+    fixModel: String(options.fixModel ?? "haiku").trim() || "haiku",
     notices: Object.fromEntries(
       Object.entries(NOTICE_OPTIONS).map(([notice, option]) => [notice, String(options[option] ?? "").trim()]),
     ) as Notices,

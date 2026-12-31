@@ -19,6 +19,8 @@ const COMMANDS: readonly { name: string; takes?: string; help: string }[] = [
   { name: "pin", help: "いまのエンジンと声を、このフォルダに固定する" },
   { name: "unpin", help: "固定をやめて、ほかのフォルダと同じ声に戻す" },
   { name: "test", takes: "[文]", help: "試しに読んで、鳴るか確かめる" },
+  { name: "dict", takes: "[言葉] [読み]", help: "読み方を辞書に登録する。言葉なしで一覧から" },
+  { name: "fix", help: "この会話の読み間違いを AI に探させる" },
   { name: "config", help: "すべての設定を開く" },
   { name: "help", help: "この一覧" },
 ]
@@ -38,7 +40,7 @@ export const HELP = [
 /** One row the prompt box offers: `text` is written over the word being typed. */
 export type Suggestion = { text: string; label?: string; description?: string }
 
-/** What the completion goes by: the values now, the engines and models to name, and the voices listed so far. */
+/** What the completion goes by: the values now, the engines and models to name, the voices listed so far, and the dictionary's words. */
 export type Known = {
   currentValue: (setting: "mode" | "summary" | "speed" | "volume" | "engine") => string
   engines: readonly PickerOption[]
@@ -47,6 +49,7 @@ export type Known = {
   byModel: ModelVoices
   models: readonly string[]
   model: string | undefined
+  words: readonly { word: string; reading: string }[]
 }
 
 /** The rows to offer for `word`, being typed after `before` ("/tts", "/tts voice", ...). */
@@ -70,6 +73,9 @@ export function complete(before: string, word: string, known: Known): Suggestion
       return matching(mark(known.engines.map(({ value, label }) => ({ text: value, description: label })), known.currentValue("engine")), word)
     case "replay":
       return matching([{ text: "select", description: "前の発言から選ぶ" }], word)
+    // A word with a space is typed with `=`, which the completion does not write.
+    case "dict":
+      return matching(known.words.filter(entry => !/\s/.test(entry.word)).map(entry => ({ text: entry.word, description: entry.reading })), word)
     default:
       return []
   }

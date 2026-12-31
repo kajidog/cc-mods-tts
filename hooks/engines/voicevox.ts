@@ -8,9 +8,8 @@ export const voicevox: Engine = {
     const url = trimSlash(String(options.voicevoxUrl))
     const speaker = Number(options.voicevoxSpeaker)
     const speakerOf = (voice: string | undefined) => (voice === undefined ? speaker : Number(voice))
-    const query = (text: string, speaker: number): Step => ({
-      argv: curlPost(`${url}/audio_query?speaker=${speaker}&text=${encodeURIComponent(text)}`),
-    })
+    const queryUrl = (text: string, speaker: number) => `${url}/audio_query?speaker=${speaker}&text=${encodeURIComponent(text)}`
+    const query = (text: string, speaker: number): Step => ({ argv: curlPost(queryUrl(text, speaker)) })
     const withSpeed = (queried: string) => JSON.stringify({ ...JSON.parse(queried), speedScale: Number(options.speed) })
     return {
       voice: `speaker ${speaker}`,
@@ -32,6 +31,7 @@ export const voicevox: Engine = {
           { argv: curlPost(`${url}/streaming_synthesis?speaker=${style}&segment_length=1`, "-"), stdin: withSpeed },
         ]
       },
+      reading: { url: (text, voice) => queryUrl(text, speakerOf(voice)), parse: readingOfQuery },
       voices: {
         url: `${url}/speakers`,
         parse: body =>
@@ -48,4 +48,20 @@ export const voicevox: Engine = {
       },
     }
   },
+}
+
+/** An audio query's accent phrase: its morae in katakana, and the pause after it. */
+type AccentPhrase = { moras?: { text?: unknown }[]; pause_mora?: unknown; is_interrogative?: unknown }
+
+/** The reading an audio query gives, in katakana: a pause read as 、 and a question as ？. */
+export function readingOfQuery(body: string): string | undefined {
+  const phrases = (JSON.parse(body) as { accent_phrases?: AccentPhrase[] }).accent_phrases
+  if (!Array.isArray(phrases)) return undefined
+  return phrases
+    .map(phrase =>
+      (phrase.moras ?? []).map(mora => (typeof mora.text === "string" ? mora.text : "")).join("") +
+      (phrase.is_interrogative === true ? "？" : "") +
+      (phrase.pause_mora ? "、" : ""),
+    )
+    .join("")
 }

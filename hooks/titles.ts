@@ -13,6 +13,7 @@ export const TITLES = {
   interruptOnPrompt: "送信したら読み上げを止める",
   stopOnEscape: "Esc で読み上げを止める",
   modelPrompt: "Claude への指示",
+  fixModel: "読みを直すモデル",
   sharePlayback: "他のセッションと順番に読む",
   player: "再生プレイヤー",
   voicevoxSpeaker: "VOICEVOX の声（番号）",
