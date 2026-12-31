@@ -1,3 +1,4 @@
+import { formatModelVoices, parseModelVoices } from "../model-voices"
 import { curlPost, curlProbe, type Engine, type Step, trimSlash } from "./engine"
 
 /** VOICEVOX and engines with its API (AivisSpeech, COEIROINK v1). */
@@ -5,18 +6,27 @@ export const voicevox: Engine = {
   load: options => {
     const url = trimSlash(String(options.voicevoxUrl))
     const speaker = Number(options.voicevoxSpeaker)
-    const query = (text: string): Step => ({ argv: curlPost(`${url}/audio_query?speaker=${speaker}&text=${encodeURIComponent(text)}`) })
+    const speakerOf = (voice: string | undefined) => (voice === undefined ? speaker : Number(voice))
+    const query = (text: string, speaker: number): Step => ({
+      argv: curlPost(`${url}/audio_query?speaker=${speaker}&text=${encodeURIComponent(text)}`),
+    })
     const withSpeed = (queried: string) => JSON.stringify({ ...JSON.parse(queried), speedScale: Number(options.speed) })
     return {
       voice: `speaker ${speaker}`,
       location: url,
       probe: curlProbe(`${url}/version`),
-      synthesis: (text, out) => [query(text), { argv: curlPost(`${url}/synthesis?speaker=${speaker}`, out), stdin: withSpeed }],
+      synthesis: (text, out, voice) => {
+        const style = speakerOf(voice)
+        return [query(text, style), { argv: curlPost(`${url}/synthesis?speaker=${style}`, out), stdin: withSpeed }]
+      },
       // VOICEVOX 0.26 and later; shorter segments start no sooner and finish later.
-      stream: text => [
-        query(text),
-        { argv: curlPost(`${url}/streaming_synthesis?speaker=${speaker}&segment_length=1`, "-"), stdin: withSpeed },
-      ],
+      stream: (text, voice) => {
+        const style = speakerOf(voice)
+        return [
+          query(text, style),
+          { argv: curlPost(`${url}/streaming_synthesis?speaker=${style}&segment_length=1`, "-"), stdin: withSpeed },
+        ]
+      },
       voices: {
         url: `${url}/speakers`,
         parse: body =>
@@ -25,6 +35,8 @@ export const voicevox: Engine = {
           ),
         current: String(speaker),
         select: id => ({ key: "tts.voicevoxSpeaker", value: Number(id) }),
+        byModel: parseModelVoices(String(options.voicevoxModelSpeakers ?? "")),
+        selectByModel: voices => ({ key: "tts.voicevoxModelSpeakers", value: formatModelVoices(voices) }),
       },
     }
   },

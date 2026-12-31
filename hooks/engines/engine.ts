@@ -2,6 +2,8 @@ import type { PluginOptions } from "claude-code"
 
 import type { PickerOption } from "../../types"
 
+import type { ModelVoices } from "../model-voices"
+
 /**
  * One command of a synthesis: its stdin is fixed, or made from the previous
  * command's stdout (VOICEVOX's audio query feeds its synthesis).
@@ -30,15 +32,16 @@ export type LoadedEngine = {
   /**
    * The commands that write `text`, spoken, to the wav file `out`. Audio is
    * binary and the plugin environment reads text only, so requests go through
-   * curl. Throws when a setting it needs is unset.
+   * curl. Throws when a setting it needs is unset. `voice`, a `/tts voice` id,
+   * reads it in that voice in place of the one set (a model's, `voices.byModel`).
    */
-  synthesis: (text: string, out: string) => Step[]
+  synthesis: (text: string, out: string, voice?: string) => Step[]
   /**
    * The commands whose last writes `text`, spoken, to stdout as WAV while it is synthesized, so it
    * plays as it comes; absent for an engine that cannot. Where the engine answers anything but a
    * WAV (an older version without the endpoint), the mod reads with `synthesis` instead.
    */
-  stream?: (text: string) => Step[]
+  stream?: (text: string, voice?: string) => Step[]
   /** What `/tts voice` lists and sets; absent for an engine without voices. */
   voices?: {
     url: string
@@ -48,6 +51,10 @@ export type LoadedEngine = {
     current: string
     /** The `/config` key and value that select voice `id`. */
     select: (id: string) => { key: string; value: string | number }
+    /** The voice each model is read with, from the engine's own per-model setting. */
+    byModel: ModelVoices
+    /** The `/config` key and value that save `voices` as the voices by model. */
+    selectByModel: (voices: ModelVoices) => { key: string; value: string }
   }
 }
 

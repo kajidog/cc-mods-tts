@@ -4,8 +4,11 @@ export type PickerOption = { value: string; label?: string }
 /** The settings a `/tts` command or the picker changes. */
 export type Setting = "mode" | "engine" | "voice" | "speed" | "volume"
 
-/** What a pick in the picker does: save a setting, or replay a block of the conversation. */
-export type PickerAction = Setting | "replay"
+/**
+ * What a pick in the picker does: save a setting, replay a block of the conversation, or open the
+ * voices for the model picked (`/tts model`).
+ */
+export type PickerAction = Setting | "replay" | "model"
 
 /** What the picker pane offers: what a pick does, its choices, the one in use. */
 export type Picker = {
@@ -15,6 +18,8 @@ export type Picker = {
   value: string
   /** Omitted when opened: start on the page containing the current value. */
   page?: number
+  /** A voice picked for this model alone (`/tts model <name>`); absent for the voice the rest read with. */
+  model?: string
 }
 
 /**
@@ -35,8 +40,11 @@ export type EngineState = {
   status: "checking" | "ok" | "down" | "unset" | "off"
 }
 
-/** An answer a row under it reads again: `id` is the row's, as `$.ui.place` was given it. */
-export type AnswerRow = { id: string; text: string }
+/**
+ * An answer a row under it reads again: `id` is the row's, as `$.ui.place` was given it; `model`,
+ * the model that wrote it, whose voice reads it again.
+ */
+export type AnswerRow = { id: string; text: string; model?: string }
 
 /** The rows placed under answers, newest last; `reading` is the row whose answer is being read. */
 export type AnswerRows = {

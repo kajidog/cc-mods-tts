@@ -1,7 +1,7 @@
 import { atom, read, update } from "claude-code"
 import type { EngineInterface, Register, SessionState as SessionActivity } from "claude-code"
 
-import type { AnswerRow, AnswerRows, EngineState, Picker, Setting, SpeechState, Tts } from "../types"
+import type { AnswerRow, AnswerRows, EngineState, Picker, PickerOption, Setting, SpeechState, Tts } from "../types"
 
 import { Channel } from "./channel"
 import { type Notices, type ReadMode, type TtsConfig, toConfig } from "./config"
@@ -21,6 +21,7 @@ import {
   STREAM_PRIORITY,
 } from "./floor"
 import { type EngineName, ENGINES, type LoadedEngine, type Step } from "./engines"
+import { formatModelVoices, MODEL_FAMILIES, modelNameOf, toModelName, voiceOfModel } from "./model-voices"
 import { type Pin, PINS_KEY, type Pins, pinnedOptions, toPins } from "./pins"
 import { lastAnswer, replayBlocks, replayOptions } from "./replay"
 import { removeDirectoryCommand, tempDirectoryCommand } from "./platform"
@@ -38,7 +39,7 @@ import {
   streamPlayCommand,
 } from "./player"
 import { SpeechProcess } from "./process"
-import { type Change, MODE_LABELS, MODES, optionLine, planChange, SPEEDS, VOLUMES } from "./settings"
+import { type Change, DEFAULT_VOICE, MODE_LABELS, MODES, optionLine, planChange, planModelVoice, SPEEDS, VOLUMES } from "./settings"
 import { SUMMARY_PROMPT, SummaryFilter, summaryOf } from "./summary"
 import { capLength, QUOTE_ENDED, QUOTED, SKIPPED_CODE, SKIPPED_TABLE, type Spoken, SpeechSplitter, toSentences } from "./speech-text"
 
@@ -53,6 +54,7 @@ const HELP = [
   "/tts summary [on|off]  read only the summary line a long answer opens with",
   "/tts engine [name]     switch engines; no name checks whether each one answers",
   "/tts voice [id]        pick a voice; no id opens a picker",
+  "/tts model [name] [id] a voice per model (opus, sonnet, ...), to hear which one speaks; id off removes it; no name opens a picker",
   "/tts speed [n]         speech speed (1: as is, Irodori: 0.25–4); no value opens a picker",
   "/tts volume [n]        playback volume (1: as is); no value opens a picker",
   "/tts pin | unpin       keep this directory's engine and voice apart from the rest, or stop",
@@ -103,8 +105,11 @@ type Budget = Origin & {
   lead?: string
 }
 
-/** Where speech comes from: the streamed response (`step`), and its priority on the floor shared with other sessions. */
-type Origin = { step?: number; priority: number }
+/**
+ * Where speech comes from: the streamed response (`step`), and its priority on the floor shared with other sessions.
+ * `model` is the model it is said for, whose voice reads it where the engine sets one for it.
+ */
+type Origin = { step?: number; priority: number; model?: string }
 const NOTICE: Origin = { priority: NOTICE_PRIORITY }
 
 /** `cacheAs` keeps the synthesized clip at that path for the next time; `seq` numbers speech in the order queued. */
@@ -128,6 +133,11 @@ export const register: Register = (on, options) => {
   // The working directory's pin, if any, lays its engine and voice over the options.
   let cwd = ""
   let pins: Pins = {}
+  // The main loop's model, as its last response named it, or `/model` switched to since: what this
+  // session says outside a response (notices, tests, replays) is read in its voice.
+  let currentModel: string | undefined
+  /** Where a notice comes from: said first among sessions, for the model in use. */
+  const noticeOrigin = (): Origin => ({ ...NOTICE, model: currentModel })
 
   // `generation` moves on at every stop: queued work of an older one is dropped.
   let generation = 0
@@ -214,8 +224,10 @@ export const register: Register = (on, options) => {
     ahead.add(clip)
     clips.push(clip)
   }
-  // Notices are few and fixed: each is synthesized once per load, then replayed at once.
+  // Notices are few and fixed: each is synthesized once per load and voice, then replayed at once.
   const cachedNotices = new Map<string, string>()
+  /** A notice's clip as it is cached: its text in the voice of the model it is said for. */
+  const noticeKey = (text: string, model: string | undefined) => `${voiceOf(engine, model) ?? ""}\n${text}`
   let directory = ""
   // Set as session.end begins, before its teardown is awaited; cleared once /clear, resume or /branch brings a directory back.
   let isEnded = false
@@ -266,24 +278,26 @@ export const register: Register = (on, options) => {
   /** Queues `text` to be said next; called right after a stop, it plays first. */
   const queueNotice = (text: string) => {
     if (text === "") return
-    const cached = cachedNotices.get(text)
-    if (cached !== undefined) return queueClip({ ...NOTICE, text, file: cached, generation, seq: track(NOTICE), isCached: true })
-    sentences.push({ ...NOTICE, text, generation, seq: track(NOTICE), cacheAs: `${directory}/notice-${noticeCount++}.wav` })
+    const origin = noticeOrigin()
+    const cached = cachedNotices.get(noticeKey(text, origin.model))
+    if (cached !== undefined) return queueClip({ ...origin, text, file: cached, generation, seq: track(origin), isCached: true })
+    sentences.push({ ...origin, text, generation, seq: track(origin), cacheAs: `${directory}/notice-${noticeCount++}.wav` })
   }
 
   /** Queues `text` for synthesis, in pieces an engine takes. */
   const say = (text: string, origin: Origin) => {
     if (text === "") return
-    const { step, priority } = origin
-    for (const piece of capLength(text)) sentences.push({ text: piece, generation, step, priority, seq: track(origin) })
+    const { step, priority, model } = origin
+    for (const piece of capLength(text)) sentences.push({ text: piece, generation, step, priority, model, seq: track(origin) })
   }
 
   /**
    * Queues sentences; with a budget, stops before the sentence that would pass the limit
-   * (never reading half of one) and says once that the rest is skipped.
+   * (never reading half of one) and says once that the rest is skipped. Without one, they come
+   * from `origin`: a notice for the model in use unless it says otherwise.
    */
-  const enqueue = (spoken: readonly Spoken[], budget?: Budget) => {
-    const origin = budget ?? NOTICE
+  const enqueue = (spoken: readonly Spoken[], budget?: Budget, notice: Origin = noticeOrigin()) => {
+    const origin = budget ?? notice
     // The quote notice, joined to what is said next in the quote: "引用、" and its first sentence.
     // It waits across calls, as a streamed quote may come in pieces, until said or the quote ends.
     const quoting: { lead?: string } = budget ?? {}
@@ -352,10 +366,10 @@ export const register: Register = (on, options) => {
   /** What of a turn's answer is read: its summary line when it opens with one and the setting is on. */
   const answerText = (answer: string) => (config.summary ? summaryOf(answer) : undefined) ?? answer
 
-  /** Reads `text` again from the start, whole: whatever is being read stops. */
-  const replay = async (text: string) => {
+  /** Reads `text` again from the start, whole, in the voice of `model` (the model in use when unknown): whatever is being read stops. */
+  const replay = async (text: string, model = currentModel) => {
     await stop()
-    enqueue(toSentences(text))
+    enqueue(toSentences(text), undefined, { ...NOTICE, model })
   }
 
   /** Ends a response: past the limit, says its last sentence after the cut notice. */
@@ -391,6 +405,8 @@ export const register: Register = (on, options) => {
     isWindows = (await $.env.get("OS")) === "Windows_NT"
     cwd = await $.session.cwd()
     applyPins(toPins(await $.store.get(PINS_KEY)))
+    // Known before the first response, so a notice or a test is read in its voice; a reload asks again.
+    currentModel = (await $.session.model().catch(() => undefined)) ?? currentModel
     player = config.player === "auto" ? (await $.process.run(findPlayerCommand(isWindows))).stdout.trim() || undefined : config.player
     if (player === undefined) $.ui.toast("tts: no audio player found (ffplay, paplay, aplay, afplay, powershell.exe)")
 
@@ -488,13 +504,13 @@ export const register: Register = (on, options) => {
       const used = engine
       try {
         if (failed !== undefined) throw failed.error
-        await synthesize($, process, engine, speech.text, file, isCurrent)
+        await synthesize($, process, engine, speech.text, file, isCurrent, voiceOf(engine, speech.model))
         if (isCurrent() && used === engine) noteEngine()
         return false
       } catch (error) {
         if (isCurrent() && used === engine) noteEngine(error)
         if (!isCurrent() || fallback === undefined || config.fallback === undefined) throw error
-        await synthesize($, process, fallback, speech.text, file, isCurrent)
+        await synthesize($, process, fallback, speech.text, file, isCurrent, voiceOf(fallback, speech.model))
         reportFallback(error)
         return true
       }
@@ -509,7 +525,7 @@ export const register: Register = (on, options) => {
       const used = engine
       if (used.stream === undefined || used === refusedStream || player === undefined || !canStream(player, isWindows)) return undefined
       try {
-        const steps = used.stream(sentence.text)
+        const steps = used.stream(sentence.text, voiceOf(used, sentence.model))
         const last = steps.at(-1)
         if (last === undefined) return undefined
         const stdout = await runSteps($, synthesisProcess, steps.slice(0, -1), () => isLive(sentence))
@@ -537,7 +553,7 @@ export const register: Register = (on, options) => {
         if (playing === undefined || !isLive(playing)) publishSpeech({ state: "preparing", text: null })
         const file = sentence.cacheAs ?? `${directory}/${String(clipCount++).padStart(6, "0")}.wav`
         const isCurrent = () => isLive(sentence)
-        const { generation: clipGeneration, step, priority, seq } = sentence
+        const { generation: clipGeneration, step, priority, seq, model } = sentence
         let isHandedOff = false
         try {
           // With nothing before it to play, a sentence plays as it is synthesized; after others, it is synthesized
@@ -555,7 +571,7 @@ export const register: Register = (on, options) => {
             streamed = new Promise(resolve => {
               finish = resolve
             })
-            queueClip({ text: sentence.text, file, generation: clipGeneration, step, priority, seq, source: { ...source, finish } })
+            queueClip({ text: sentence.text, file, generation: clipGeneration, step, priority, model, seq, source: { ...source, finish } })
             isHandedOff = true
             continue
           }
@@ -572,8 +588,8 @@ export const register: Register = (on, options) => {
           }
           // A notice the fallback read is kept for this time only: the engine may be back next time.
           const isCached = sentence.cacheAs !== undefined && !isFallback
-          if (isCached) cachedNotices.set(sentence.text, file)
-          queueClip({ text: sentence.text, file, generation: clipGeneration, step, priority, seq, isCached })
+          if (isCached) cachedNotices.set(noticeKey(sentence.text, model), file)
+          queueClip({ text: sentence.text, file, generation: clipGeneration, step, priority, model, seq, isCached })
           isHandedOff = true
         } catch (error) {
           await removeFiles($, [file])
@@ -867,8 +883,8 @@ export const register: Register = (on, options) => {
 
     await $.command.register({
       name: "tts",
-      description: "Read replies aloud: on, off, stop, test, replay, mode, summary, engine, voice, speed, volume, pin, unpin, config, help",
-      argumentHint: "[on|off|stop|test [text]|replay [select]|mode|summary [on|off]|engine|voice|speed|volume [value]|pin|unpin|config|help]",
+      description: "Read replies aloud: on, off, stop, test, replay, mode, summary, engine, voice, model, speed, volume, pin, unpin, config, help",
+      argumentHint: "[on|off|stop|test [text]|replay [select]|mode|summary [on|off]|engine|voice|speed|volume [value]|model [name] [id]|pin|unpin|config|help]",
       // `/tts stop` has to land while a reply is still being read.
       immediate: true,
     })
@@ -960,6 +976,12 @@ export const register: Register = (on, options) => {
         }
         return { text: await commit($, changeOf("voice", voice), applyPins) }
       }
+      case "model": {
+        const [name, ...voice] = rest
+        if (name === undefined) return { text: await pickModel($, config.engine, engine, currentModel) }
+        if (voice.length === 0) return { text: (await pickModelVoice($, config.engine, engine, name)).text }
+        return { text: await commit($, planModelVoice(name, voice.join(" "), { config, engine }), applyPins) }
+      }
       case "mode": {
         const name = rest[0] as ReadMode | undefined
         if (name === undefined) {
@@ -1031,6 +1053,7 @@ export const register: Register = (on, options) => {
           text: [
             `${isEnabled ? "on" : "off"} (mode: ${config.mode}, summary: ${config.summary ? "on" : "off"})`,
             `engine: ${marks[0]} ${config.engine} (${engine.voice})${config.fallback ? `, fallback: ${marks[1]} ${config.fallback}` : ""}`,
+            ...modelVoiceLines(engine, currentModel),
             `speed: ${options.speed}, volume: ${config.volume}`,
             ...(pins[cwd] === undefined ? [] : [`engine and voice pinned to ${cwd} (/tts unpin)`]),
             `player: ${player ?? "none"}`,
@@ -1066,7 +1089,7 @@ export const register: Register = (on, options) => {
           </Box>
         )}
         <Select
-          key={`${shown.action}-${page}`}
+          key={`${shown.action}${shown.model === undefined ? "" : `-${shown.model}`}-${page}`}
           options={choices.map(option => ({ value: option.value, label: option.label ?? option.value }))}
           value={choices.some(option => option.value === shown.value) ? shown.value : undefined}
           autoFocus
@@ -1078,12 +1101,25 @@ export const register: Register = (on, options) => {
               else await replay(text)
               return
             }
-            $.ui.toast(`tts: ${await commit($, changeOf(shown.action, value), applyPins)}`)
+            // A model picked: its voices open next, in a pane of their own size.
+            if (shown.action === "model") {
+              const opened = await pickModelVoice($, config.engine, engine, value)
+              if (!opened.isOpened) $.ui.toast(`tts: ${opened.text}`)
+              return
+            }
+            const change = shown.model === undefined ? changeOf(shown.action, value) : planModelVoice(shown.model, value, { config, engine })
+            $.ui.toast(`tts: ${await commit($, change, applyPins)}`)
           }}
         />
       </Box>
     )
   })
+
+  // `/model` switched: what is said before the next response is read in the new model's voice.
+  on("classic.PostModelSwitch", async ($, e, next) => {
+    currentModel = e.to_model
+    return next(e)
+  }).catch(($, e, next) => next(e))
 
   on("prompt.submit", async ($, e, next) => {
     if (config.interruptOnPrompt) await stop()
@@ -1133,12 +1169,12 @@ export const register: Register = (on, options) => {
       if (config.mode === "stream" && e.reason === "answer" && e.answer !== "" && !isDropped && hasUnplayedBefore(stepCount)) {
         // Only this turn's speech gives way: an earlier turn's answer still playing reads on before this one.
         await skipTurnSpeech()
-        const budget: Budget = { spoken: 0, isCut: false, priority: ANSWER_PRIORITY }
+        const budget: Budget = { spoken: 0, isCut: false, priority: ANSWER_PRIORITY, model: currentModel }
         enqueue(toSentences(answerText(e.answer)), budget)
         finishResponse(budget)
       }
       if (config.mode === "final" && e.reason === "answer" && !isDropped) {
-        const budget: Budget = { spoken: 0, isCut: false, priority: ANSWER_PRIORITY }
+        const budget: Budget = { spoken: 0, isCut: false, priority: ANSWER_PRIORITY, model: currentModel }
         enqueue(toSentences(answerText(e.answer)), budget)
         finishResponse(budget)
       }
@@ -1149,7 +1185,7 @@ export const register: Register = (on, options) => {
     // Placed once the turn has ended, so the row comes after everything the turn wrote.
     if (isEnabled && config.replayButton && e.agentId === undefined && e.reason === "answer" && e.answer.trim() !== "") {
       const updated = await update($, answerRows, ({ rows, count, reading }) => {
-        const row: AnswerRow = { id: `answer-${count + 1}`, text: e.answer }
+        const row: AnswerRow = { id: `answer-${count + 1}`, text: e.answer, model: currentModel }
         return { rows: [...rows, row].slice(-MAX_ANSWER_ROWS), count: count + 1, reading }
       })
       const id = `answer-${updated.count}`
@@ -1176,7 +1212,7 @@ export const register: Register = (on, options) => {
     const isReading = reading === row.id
     const readAgain = async () => {
       if (!isEnabled) return $.ui.toast("tts: off (/tts on)")
-      await replay(row.text)
+      await replay(row.text, row.model)
       // Code or tables alone leave nothing to read.
       if (unplayed.size > 0) publishReading(row.id)
     }
@@ -1231,11 +1267,15 @@ export const register: Register = (on, options) => {
   // Speaks the main loop's text as it streams; thinking, tool calls and subagents stay silent.
   on("turn.step", async function* ($, e, next) {
     const stream = next(e)
-    if (e.agentId === undefined) responseCount += 1
+    if (e.agentId === undefined) {
+      responseCount += 1
+      currentModel = e.model
+    }
     if (!isEnabled || config.mode !== "stream" || e.agentId !== undefined) return yield* stream
 
     // Each response has its own budget: text before a tool call does not use up the answer's.
-    const budget: Budget = { spoken: 0, isCut: false, step: ++stepCount, priority: STREAM_PRIORITY }
+    // It is read in the voice of the model it names, a fallback's included.
+    const budget: Budget = { spoken: 0, isCut: false, step: ++stepCount, priority: STREAM_PRIORITY, model: e.model }
     // Text of the response before waits as text before a tool call from now on.
     refreshWait()
     const splitter = new SpeechSplitter()
@@ -1300,7 +1340,7 @@ async function prepareDirectory($: EngineInterface, isWindows: boolean): Promise
 
 // Everything handed $ stays in this file: the validator follows $ into this file's functions only.
 
-/** Runs an engine's commands for one sentence; throws on the first that fails. */
+/** Runs an engine's commands for one sentence, in `voice` where given; throws on the first that fails. */
 async function synthesize(
   $: EngineInterface,
   process: SpeechProcess,
@@ -1308,8 +1348,9 @@ async function synthesize(
   text: string,
   file: string,
   isCurrent: () => boolean,
+  voice: string | undefined,
 ) {
-  await runSteps($, process, engine.synthesis(text, file), isCurrent)
+  await runSteps($, process, engine.synthesis(text, file, voice), isCurrent)
 }
 
 /** Runs commands in turn, each fed the one before's stdout as it asks; gives the last stdout, and throws on the first that fails. */
@@ -1341,6 +1382,74 @@ async function runProcess($: EngineInterface, process: SpeechProcess, argv: stri
     return result
   } finally {
     timer.cancel()
+  }
+}
+
+/** The voice `engine` reads `model` with, where its voices by model name one; undefined: the engine's own. */
+function voiceOf(engine: LoadedEngine, model: string | undefined): string | undefined {
+  return voiceOfModel(engine.voices?.byModel ?? {}, model)
+}
+
+/**
+ * Opens the models to give a voice of their own, each with the voice `engine` reads it with; a pick
+ * opens that model's voices (`pickModelVoice`). Lists them where no pane can be placed.
+ */
+async function pickModel($: EngineInterface, name: EngineName, engine: LoadedEngine, model: string | undefined): Promise<string> {
+  const { voices } = engine
+  if (voices === undefined) return `engine=${name} has no voices; set it up in /config`
+  const names = [...new Set([...MODEL_FAMILIES, ...Object.keys(voices.byModel)])]
+  const labels = await voiceLabels($, voices.url, voices.parse)
+  const now = modelNameOf(names, model)
+  const options = names.map(each => {
+    const voice = voices.byModel[each]
+    const label = voice === undefined ? "default" : labels.has(voice) ? `${voice}: ${labels.get(voice)}` : voice
+    return { value: each, label: `${each.padEnd(8)} ${label}${each === now ? "  ← now" : ""}` }
+  })
+  const title = `${name} voice per model (now: ${model ?? "unknown"})`
+  if (await openPicker($, { action: "model", title, options, value: now ?? options[0]?.value ?? "" })) {
+    return "pick a model in the pane, then its voice (Esc closes it)"
+  }
+  const usage = `/tts model <name> <id> sets one, /tts model <name> ${DEFAULT_VOICE} removes it`
+  return [`${title}; ${usage}:`, ...options.map(option => `  ${option.label}`)].join("\n")
+}
+
+/** Opens `engine`'s voices for the models `model` stands for, its own first; lists them where no pane can be placed. */
+async function pickModelVoice(
+  $: EngineInterface,
+  name: EngineName,
+  engine: LoadedEngine,
+  model: string,
+): Promise<{ text: string; isOpened: boolean }> {
+  const { voices } = engine
+  if (voices === undefined) return { text: `engine=${name} has no voices; set it up in /config`, isOpened: false }
+  const key = toModelName(model)
+  if (key === "" || /[=,]/.test(key)) return { text: "a model name is part of its id (opus, sonnet, haiku), without = or ,", isOpened: false }
+  const listed = await $.http.fetch(voices.url)
+  if (!listed.ok) return { text: `GET ${voices.url} failed with ${listed.status}`, isOpened: false }
+  const own = voices.byModel[key]
+  const options = [...(own === undefined ? [] : [{ value: DEFAULT_VOICE, label: "既定の声に戻す" }]), ...voices.parse(listed.text)]
+  const title = `${name} voice for ${key}`
+  if (await openPicker($, { action: "voice", model: key, title, options, value: own ?? voices.current })) {
+    return { text: `pick a voice for ${key} in the pane (Esc closes it)`, isOpened: true }
+  }
+  return { text: [`${title} (/tts model ${key} <id>):`, ...options.map(optionLine)].join("\n"), isOpened: false }
+}
+
+/** What `/tts` says of the voices by model: each, and the one the model in use reads with; nothing where none is set. */
+function modelVoiceLines(engine: LoadedEngine, model: string | undefined): string[] {
+  const byModel = engine.voices?.byModel ?? {}
+  if (Object.keys(byModel).length === 0) return []
+  return [`voice per model: ${formatModelVoices(byModel)} (now ${model ?? "unknown"}: ${voiceOf(engine, model) ?? "default"}; /tts model)`]
+}
+
+/** The names of an engine's voices by id, for a listing to show; none where they cannot be fetched. */
+async function voiceLabels($: EngineInterface, url: string, parse: (body: string) => PickerOption[]): Promise<Map<string, string>> {
+  try {
+    const listed = await $.http.fetch(url)
+    if (!listed.ok) return new Map()
+    return new Map(parse(listed.text).flatMap(option => (option.label === undefined ? [] : [[option.value, option.label] as const])))
+  } catch {
+    return new Map()
   }
 }
 

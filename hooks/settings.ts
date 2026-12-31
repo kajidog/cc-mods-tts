@@ -4,6 +4,7 @@ import type { PickerOption, Setting } from "../types"
 
 import type { ReadMode, TtsConfig } from "./config"
 import { type EngineName, ENGINES, type LoadedEngine } from "./engines"
+import { toModelName } from "./model-voices"
 import type { Pin, Pins } from "./pins"
 
 export const MODES: readonly ReadMode[] = ["stream", "final", "notify"]
@@ -60,6 +61,30 @@ export function planChange(setting: Setting, value: string, { options, config, e
       }
     }
   }
+}
+
+/** What `/tts model <name> <value>` takes to read a model in the engine's own voice again. */
+export const DEFAULT_VOICE = "off"
+
+/**
+ * What saving `value` as the voice of the models `model` names changes: `DEFAULT_VOICE` has them read
+ * in the engine's voice again. Voices by model go to `/config`, pinned or not.
+ */
+export function planModelVoice(model: string, value: string, { config, engine }: Pick<Current, "config" | "engine">): Change {
+  const { voices } = engine
+  if (voices === undefined) return { error: `engine=${config.engine} has no voices; set it up in /config` }
+  const name = toModelName(model)
+  if (name === "" || /[=,]/.test(name)) return { error: "a model name is part of its id (opus, sonnet, haiku), without = or ," }
+  const voice = value.trim()
+  if (voice === "" || voice.includes(",")) return { error: "a voice id is what /tts voice lists, without ," }
+  const previous = voices.byModel[name]
+  const label = `${config.engine} voice for ${name}`
+  if (voice === DEFAULT_VOICE) {
+    if (previous === undefined) return { error: `${name} has no voice of its own: it reads with the ${config.engine} voice` }
+    const { [name]: _removed, ...rest } = voices.byModel
+    return { label, previous, next: "default", config: voices.selectByModel(rest) }
+  }
+  return { label, previous: previous ?? "default", next: voice, config: voices.selectByModel({ ...voices.byModel, [name]: voice }) }
 }
 
 /** A choice as a text listing shows it: its id, then its name where it has one. */
