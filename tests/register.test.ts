@@ -1,218 +1,10 @@
-import type { On, ProcessSpawnRequest, RenderElement, SessionMessage, TurnStepResult } from "claude-code"
+import type { On, ProcessSpawnRequest, RenderElement, SessionMessage } from "claude-code"
 import { type Engine, expect, test } from "claude-code/testing"
 
 import { SUMMARY_PROMPT } from "../hooks/summary"
+import { command, completed, floorKind, host, respondSilently, settle, start, step, stepResult } from "./host"
 
 const options = { engine: "command", command: "synth {out}", player: "aplay" }
-const start = { cwd: "/review", surface: "terminal" as const, isInteractive: true }
-const command = (args: string) => ({ command: "tts", args, origin: { kind: "composer" as const }, presentation: { isFullscreen: false, columns: 80 } })
-const completed = (answer: string) => ({ turnId: "turn", answer, reason: "answer" as const, durationMs: 1, isAborted: false })
-const step = { turnId: "turn", index: 0, model: "test", messageCount: 1 }
-const stepResult: TurnStepResult = { turnId: "turn", index: 0, answer: "", toolUses: [], stopReason: "end_turn", usage: null }
-
-/** No commands or audio actually run; tests inspect the requests sent to the host. */
-function host(on: On, blockedInput?: string, isWindows = false) {
-  const commands: string[][] = []
-  const processes: ProcessSpawnRequest[] = []
-  let directories = 0
-  let onStarted: () => void = () => {}
-  const started = new Promise<void>(resolve => { onStarted = resolve })
-  const cancelled: string[] = []
-  // The exit code of the floor's commands; every one succeeds unless a test says otherwise.
-  // "block" waits until the command is cancelled, or until `unblock` lets every blocked one succeed.
-  // `isMarked` false plays a player that exits 75 or 76 itself, saying nothing of the floor.
-  // `playError` is what starting the next player throws, once, as a player that cannot run does.
-  const unblocked: (() => void)[] = []
-  const floor = {
-    exit: (_kind: "acquire" | "play", _argv: readonly string[]): number | "block" => 0,
-    isMarked: true,
-    playError: undefined as Error | undefined,
-    unblock: () => {
-      for (const resolve of unblocked.splice(0)) resolve()
-    },
-  }
-  on("session.start", () => ({ cwd: "/review" }))
-  on("session.cwd", () => ({ value: "/review" }))
-  on("env.get", () => ({ value: isWindows ? "Windows_NT" : undefined }))
-  on("session.end", (_, e) => ({ sessionId: e.sessionId }))
-  on("classic.SessionStart", () => ({}))
-  on("store.get", () => ({ value: undefined }))
-  on("command.register", () => ({ value: { command: "tts" } }))
-  const statuses: (string | undefined)[] = []
-  const toasts: string[] = []
-  on("ui.status", (_, e) => {
-    statuses.push(e.text)
-    return { value: undefined }
-  })
-  on("ui.toast", (_, e) => {
-    toasts.push(e.text)
-    return { value: undefined }
-  })
-  on("ui.log", () => ({ value: undefined }))
-  // Rows placed under answers, and clips Claude Code was handed to play (the player `claude`).
-  // `audio.block` holds each clip until its playback is stopped.
-  const placed: string[] = []
-  on("ui.place", (_, e) => {
-    placed.push(e.id)
-    return { value: { isPlaced: true as const, requestId: `row-${e.id}` } }
-  })
-  const audio = { block: false, played: [] as { base64: string | undefined; mime: string | undefined; gain: number | undefined }[], stopped: 0 }
-  on("audio.play", async (_, e, next) => {
-    audio.played.push({ base64: e.clip.base64, mime: e.clip.mime, gain: e.gain })
-    if (audio.block) {
-      await new Promise<void>(resolve => next.signal.addEventListener("abort", () => resolve()))
-      audio.stopped += 1
-    }
-    return { value: undefined }
-  })
-  on("turn.start", (_, e) => ({ turnId: e.turnId }))
-  on("turn.complete", (_, e) => ({ text: e.answer }))
-  on("session.state", (_, e) => ({ status: e.status }))
-  // A test may hold the engine check's answer and the removal of audio files, and make synthesis fail.
-  // `isStreamRefused` has a stream play nothing, as an engine without streaming does; `streamExit` and
-  // `streamStderr` are what a stream that plays ends with, the stderr written as it starts.
-  const engine = {
-    check: Promise.resolve(),
-    cleanup: Promise.resolve(),
-    synthesisExit: 0,
-    queryExit: 0,
-    isStreamRefused: false,
-    streamExit: 0,
-    streamStderr: "",
-    /** What a removal through Claude Code rejects with; undefined removes. */
-    removeError: undefined as Error | undefined,
-  }
-  on("process.run", async (_, e) => {
-    commands.push([...e.argv])
-    if (e.argv[3] === "probe") await engine.check
-    let stdout = ""
-    if (e.argv[0] === "mktemp") stdout = `/tmp/claude-tts-test${++directories}\n`
-    else if (e.argv.at(-1)?.includes("CreateDirectory")) stdout = `C:\\Users\\日本語 Test\\Temp\\claude-tts-test${++directories}\r\n`
-    else if (e.argv.at(-1)?.includes("Get-Command ffplay")) stdout = "powershell\r\n"
-    return { value: { exitCode: 0, stdout, stderr: "", isStdoutTruncated: false, isStderrTruncated: false } }
-  })
-  // Files removed through Claude Code, in the order asked; the audio files of clips are, with no command run.
-  // The engine resolves each path by the rules of the machine running the test (`/tmp/x` is `D:\tmp\x` on
-  // Windows), so they are kept with `/` for separators and compared by their ends.
-  const removed: string[] = []
-  on("fs.remove", async (_, e) => {
-    removed.push(e.path.replaceAll("\\", "/"))
-    await engine.cleanup
-    if (engine.removeError !== undefined) throw engine.removeError
-    return { value: undefined }
-  })
-  on("clock.after", () => new Promise<{ value: undefined }>(() => {}))
-  // The host's clock, which a test moves on by hand.
-  const clock = { now: 1_000_000 }
-  on("clock.now", () => ({ value: clock.now }))
-  on("process.spawn", async function* (_, e, next) {
-    processes.push(e)
-    if (e.argv[0] === "synth" && engine.synthesisExit !== 0) return { value: { code: engine.synthesisExit, signal: null } }
-    const isStream = e.argv.includes("tts-stream")
-    if (isStream && !engine.isStreamRefused && engine.streamStderr !== "") yield { stream: "stderr" as const, text: engine.streamStderr }
-    const kind = floorKind(e.argv)
-    if (kind === "play" && floor.playError !== undefined) {
-      const error = floor.playError
-      floor.playError = undefined
-      throw error
-    }
-    if (kind !== undefined) {
-      const code = floor.exit(kind, e.argv)
-      if (code === "block") {
-        const isReleased = await new Promise<boolean>(resolve => {
-          next.signal.addEventListener("abort", () => resolve(false))
-          unblocked.push(() => resolve(true))
-        })
-        return { value: isReleased ? { code: 0, signal: null } : { code: null, signal: "SIGTERM" } }
-      }
-      if (code !== 0 && kind === "play" && floor.isMarked) yield { stream: "stderr" as const, text: "tts-floor: yielded\n" }
-      if (code !== 0) return { value: { code, signal: null } }
-    }
-    if (e.argv.includes("tts-base64")) yield { stream: "stdout" as const, text: "UklGRg==" }
-    if (e.argv[0] === "curl" && e.argv.some(arg => arg.includes("/audio_query"))) {
-      if (engine.queryExit !== 0) return { value: { code: engine.queryExit, signal: null } }
-      yield { stream: "stdout" as const, text: '{"speedScale":1}' }
-    }
-    if (e.argv.includes("tts-stream") && engine.isStreamRefused) {
-      yield { stream: "stderr" as const, text: "tts-stream: refused\n" }
-      return { value: { code: 74, signal: null } }
-    }
-    if (isStream && engine.streamExit !== 0) return { value: { code: engine.streamExit, signal: null } }
-    if (blockedInput !== undefined && e.input === blockedInput) {
-      onStarted()
-      await new Promise<void>(resolve => next.signal.addEventListener("abort", resolve))
-      cancelled.push(e.input)
-      return { value: { code: null, signal: "SIGTERM" } }
-    }
-    return { value: { code: 0, signal: null } }
-  })
-  return {
-    commands, processes, started, cancelled, floor, clock, engine, statuses, toasts, placed, audio, removed,
-    /** Waits until synthesis and playback stop asking the host for anything. */
-    idle: async () => {
-      for (let seen = -1; seen !== commands.length + processes.length + removed.length;) {
-        seen = commands.length + processes.length + removed.length
-        await settle()
-      }
-    },
-    spoken: () => processes.filter(e => e.argv[0] === "synth").map(e => e.input),
-    /** The priority and wait limit of each wait for the floor. */
-    waits: () => processes.filter(e => floorKind(e.argv) === "acquire").map(e => e.argv.slice(5, 7)),
-    /** The priority of each clip played on the floor. */
-    plays: () => processes.filter(e => floorKind(e.argv) === "play").map(e => e.argv[5]),
-  }
-}
-
-/** Which of the floor's commands a Unix spawn is: the wait for it, or a clip played holding it. */
-function floorKind(argv: readonly string[]): "acquire" | "play" | undefined {
-  if (argv[0] !== "sh" || argv[3] !== "tts-floor") return undefined
-  return argv[2]?.includes("trap ") ? "acquire" : "play"
-}
-
-// Drain promise continuations without real timers or audio.
-async function settle() {
-  for (let i = 0; i < 200; i++) await Promise.resolve()
-}
-
-for (const [count, surface] of [[64, "terminal"], [65, "terminal"], [127, "terminal"], [129, "terminal"], [127, "desktop"]] as const) {
-  test(`VOICEVOX picker reaches all ${count} styles on ${surface} and saves a selection`, { options: { engine: "voicevox", voicevoxSpeaker: count - 1 } }, async ($, on) => {
-    host(on)
-    const saved: unknown[] = []
-    on("http.fetch", () => ({ value: { status: 200, ok: true, headers: {}, text: JSON.stringify([
-      { name: "テスト話者", styles: Array.from({ length: count }, (_, id) => ({ id, name: `スタイル${id}` })) },
-    ]) } }))
-    on("ui.open", () => ({ value: { isPlaced: true } }))
-    on("ui.close", () => ({ value: undefined }))
-    on("config.set", (_, e) => {
-      saved.push({ key: e.key, value: e.value })
-      return { value: e.value }
-    })
-    await $.session.start(start)
-    expect((await $.command.run(command("voice"))).text).toBe("pick a voice in the pane (Esc closes it)")
-    const ui = await $.ui.mount({
-      plugin: "tts", surface, component: "Pane", requestId: "tts-picker",
-      props: { title: "tts voice", isFocused: true, bodyColumns: 80, placement: "inline", scroll: { offset: 0, bodyRows: 14 }, view: {} },
-    })
-    expect((await ui.find({ type: "Select" }))?.props.value).toBe(String(count - 1))
-    expect(await ui.find({ key: "next-page" })).toBeUndefined()
-    const pages = Math.ceil(count / 64)
-    for (let page = pages - 1; page > 0; page--) await ui.press({ key: "previous-page" })
-    expect(await ui.find({ key: "previous-page" })).toBeUndefined()
-    const reached: unknown[] = []
-    for (let page = 0; page < pages; page++) {
-      const select = await ui.find({ type: "Select" })
-      const choices = select?.props.options as { value: string }[]
-      expect(choices.length <= 64).toBe(true)
-      reached.push(...choices.map(option => option.value))
-      if (page + 1 < pages) await ui.press({ key: "next-page" })
-    }
-    expect(reached).toEqual(Array.from({ length: count }, (_, id) => String(id)))
-    for (let page = pages - 1; page > 0; page--) await ui.press({ key: "previous-page" })
-    await ui.select({ key: "voice-0", value: "0" })
-    expect(saved).toEqual([{ key: "tts.voicevoxSpeaker", value: 0 }])
-    await ui.unmount()
-  })
-}
 
 test("stop mutes later stream chunks and later steps until the next turn", { options }, async ($, on) => {
   const observed = host(on)
@@ -707,15 +499,6 @@ test("test speech formats lists, brackets and paths while preserving newlines", 
   expect(observed.spoken()).toEqual(["項目 任意 です。", "main.tsの10行目 を確認。", "コードは省略します。"])
 })
 
-test("test speech reports when formatting leaves nothing to read", { options }, async ($, on) => {
-  const observed = host(on)
-  await $.session.start(start)
-  const result = await $.command.run(command("test ---"))
-  await observed.idle()
-  expect(result.text).toBe("no text to read after formatting")
-  expect(observed.spoken()).toEqual([])
-})
-
 test("clear cleans the directory and allows speech in a fresh private directory", { options }, async ($, on) => {
   const observed = host(on)
   await $.session.start(start)
@@ -1025,7 +808,7 @@ test("replay reads the last answer whole, past the response budget", { options: 
   await $.session.start(start)
   const result = await $.command.run(command("replay"))
   await observed.idle()
-  expect(result.text).toBe("replaying the last answer")
+  expect(result.text).toBe("直前の回答を読み直します")
   expect(observed.spoken()).toEqual(["直しました。", "テストも通っています。", "コミットしますか？"])
 })
 
@@ -1098,7 +881,7 @@ test("a stream that plays notes the engine as up, and one cut short is an error"
   await $.command.run(command("test 一文目。"))
   await observed.idle()
   await settle()
-  expect(observed.statuses.at(-1)).toBe("voicevox down")
+  expect(observed.statuses.at(-1)).toBe("voicevox 応答なし（/tts で確認）")
   expect(observed.toasts).toEqual([])
   observed.engine.streamExit = 0
   observed.engine.streamStderr = ""
@@ -1115,7 +898,7 @@ test("a sentence that cannot be played says 失敗 on the status line, with no t
   await $.command.run(command("test 一文目。"))
   await observed.idle()
   await settle()
-  expect(observed.statuses.at(-1)).toBe("失敗")
+  expect(observed.statuses.at(-1)).toBe("失敗（/tts で確認）")
   expect(observed.toasts).toEqual([])
   await $.command.run(command("test 二文目。"))
   await observed.idle()
@@ -1130,7 +913,7 @@ test("失敗 clears once the next clip plays, though it was synthesized before t
   await $.command.run(command("test 一文目。二文目。"))
   await observed.idle()
   await settle()
-  expect(observed.statuses).toContain("失敗")
+  expect(observed.statuses).toContain("失敗（/tts で確認）")
   expect(observed.statuses.at(-1)).toBeUndefined()
 })
 
@@ -1200,7 +983,7 @@ test("an engine that fails before it streams falls back at once, not after faili
   await settle()
   expect(observed.processes.filter(e => e.argv.some(arg => arg.includes("/audio_query")))).toHaveLength(1)
   expect(observed.spoken()).toEqual(["一文目。"])
-  expect(observed.statuses.at(-1)).toBe("voicevox down")
+  expect(observed.statuses.at(-1)).toBe("voicevox 応答なし（/tts で確認）")
 })
 
 test("a clip read from a file after a refusal leaves no trimmed copy behind", { options: voicevox }, async ($, on) => {
@@ -1305,6 +1088,45 @@ test("the row of the answer being read stops it", { options: { ...options, mode:
   await row.unmount()
 })
 
+test("the row says while its answer waits for another session to finish", { options: { ...options, mode: "final" } }, async ($, on) => {
+  const observed = host(on)
+  observed.floor.exit = () => "block"
+  await $.session.start(start)
+  await $.turn.complete(completed("答えです。"))
+  await observed.idle()
+  const row = await mountRow($, "answer-1")
+  expect((await row.find({ key: "replay" }))?.props.label).toBe("■ 止める")
+  expect(await row.find({ type: "Text", text: /ほかのセッションの順番待ち/ })).toBeDefined()
+  observed.floor.unblock()
+  await observed.idle()
+  await settle()
+  expect(await row.find({ type: "Text", text: /読み上げ中/ })).toBeDefined()
+  observed.floor.unblock()
+  await observed.idle()
+  await settle()
+  expect((await row.find({ key: "replay" }))?.props.label).toBe("▶ 読み上げ")
+  await row.unmount()
+})
+
+test("publishes waiting only where another session has the floor, and idle once stopped there", { options: { ...options, mode: "final" } }, async ($, on) => {
+  const observed = host(on)
+  const states = speechStates(on)
+  await $.session.start(start)
+  await $.turn.complete(completed("答えです。"))
+  await observed.idle()
+  await settle()
+  expect(states).toContainEqual({ state: "playing", text: "答えです。" })
+  expect(states).not.toContainEqual({ state: "waiting", text: "答えです。" })
+  observed.floor.exit = kind => (kind === "acquire" ? "block" : 0)
+  await $.turn.complete(completed("次の答えです。"))
+  await observed.idle()
+  expect(states.at(-1)).toEqual({ state: "waiting", text: "次の答えです。" })
+  await $.command.run(command("stop"))
+  await observed.idle()
+  await settle()
+  expect(states.at(-1)).toEqual({ state: "idle", text: null })
+})
+
 test("a row whose answer finishes playing while the row is stored is not left showing it being read", { options: { ...options, mode: "final" } }, async ($, on) => {
   const observed = host(on)
   observed.floor.exit = kind => (kind === "play" ? "block" : 0)
@@ -1394,14 +1216,6 @@ test("a stop ends what Claude Code plays for the player claude", { options: { ..
 const byModel = { ...voicevox, player: "aplay", voicevoxModelSpeakers: "opus=8, opus-5-6=9" }
 const synthesized = (observed: ReturnType<typeof host>) => observed.processes.map(synthesisOf).filter(Boolean)
 
-/** Responses with no text: a step only names the model in use. */
-function respondSilently(on: On) {
-  on("turn.step", async function* (_, e) {
-    yield { kind: "stop", ref: 1, stopReason: "end_turn", usage: null }
-    return { ...stepResult, turnId: e.turnId, index: e.index }
-  })
-}
-
 test("each response is read in the voice of the model that wrote it, the longest name matching", { options: byModel }, async ($, on) => {
   const observed = host(on)
   on("turn.step", async function* (_, e) {
@@ -1461,80 +1275,6 @@ test("a notice is cached for each voice it is said in", { options: byModel }, as
   expect(observed.plays()).toHaveLength(3)
 })
 
-test("/tts model sets, lists and removes a model's voice", { options: byModel }, async ($, on) => {
-  host(on)
-  const saved: unknown[] = []
-  on("config.set", (_, e) => {
-    saved.push(e.value)
-    return { value: e.value }
-  })
-  on("ui.open", () => ({ value: { isPlaced: false, reason: "no pane" } }))
-  on("http.fetch", () => ({ value: { status: 200, ok: true, headers: {}, text: JSON.stringify([
-    { name: "ずんだもん", styles: [{ id: 3, name: "ノーマル" }] },
-    { name: "春日部つむぎ", styles: [{ id: 8, name: "ノーマル" }] },
-  ]) } }))
-  respondSilently(on)
-  await $.session.start(start)
-  for await (const _ of $.turn.step({ ...step, model: "claude-opus-5-5" })) { /* Opus is in use. */ }
-  expect((await $.command.run(command("model Sonnet 2"))).text).toBe("voicevox voice for sonnet: default → 2")
-  expect((await $.command.run(command("model opus off"))).text).toBe("voicevox voice for opus: 8 → default")
-  expect((await $.command.run(command("model haiku off"))).text).toBe("haiku has no voice of its own: it reads with the voicevox voice")
-  expect(saved).toEqual(["opus=8, opus-5-6=9, sonnet=2", "opus-5-6=9"])
-  expect((await $.command.run(command("model"))).text).toBe([
-    "voicevox voice per model (now: claude-opus-5-5); /tts model <name> <id> sets one, /tts model <name> off removes it:",
-    "  fable    default",
-    "  opus     8: 春日部つむぎ ノーマル  ← now",
-    "  sonnet   default",
-    "  haiku    default",
-    "  opus-5-6 9",
-  ].join("\n"))
-  expect((await $.command.run(command("model opus"))).text).toBe([
-    "voicevox voice for opus (/tts model opus <id>):",
-    "  off: 既定の声に戻す",
-    "  3: ずんだもん ノーマル",
-    "  8: 春日部つむぎ ノーマル",
-  ].join("\n"))
-  expect((await $.command.run(command(""))).text).toContain("voice per model: opus=8, opus-5-6=9 (now claude-opus-5-5: 8; /tts model)")
-})
-
-test("the model picker opens the picked model's voices, and a pick there saves that model's voice", { options: byModel }, async ($, on) => {
-  host(on)
-  const saved: unknown[] = []
-  const opened: string[] = []
-  on("config.set", (_, e) => {
-    saved.push({ key: e.key, value: e.value })
-    return { value: e.value }
-  })
-  on("ui.open", (_, e) => {
-    opened.push(e.title ?? "")
-    return { value: { isPlaced: true } }
-  })
-  on("ui.close", () => ({ value: undefined }))
-  on("http.fetch", () => ({ value: { status: 200, ok: true, headers: {}, text: JSON.stringify([
-    { name: "ずんだもん", styles: [{ id: 3, name: "ノーマル" }, { id: 1, name: "あまあま" }] },
-  ]) } }))
-  await $.session.start(start)
-  expect((await $.command.run(command("model"))).text).toBe("pick a model in the pane, then its voice (Esc closes it)")
-  const mount = () => $.ui.mount({
-    plugin: "tts", surface: "terminal", component: "Pane", requestId: "tts-picker",
-    props: { title: "tts", isFocused: true, bodyColumns: 80, placement: "inline", scroll: { offset: 0, bodyRows: 14 }, view: {} },
-  })
-  const models = await mount()
-  const offered = (await models.find({ type: "Select" }))?.props.options as { value: string }[]
-  expect(offered.map(option => option.value)).toEqual(["fable", "opus", "sonnet", "haiku", "opus-5-6"])
-  await models.select({ key: "model-0", value: "sonnet" })
-  await models.unmount()
-  const voices = await mount()
-  const listed = (await voices.find({ type: "Select" }))?.props.options as { value: string }[]
-  // Sonnet has no voice of its own yet: nothing to remove, and the engine's voice is where the pick starts.
-  expect(listed.map(option => option.value)).toEqual(["3", "1"])
-  expect((await voices.find({ type: "Select" }))?.props.value).toBe("3")
-  await voices.select({ key: "voice-sonnet-0", value: "1" })
-  await voices.unmount()
-  expect(opened).toEqual(["tts model", "tts voice"])
-  expect(saved).toEqual([{ key: "tts.voicevoxModelSpeakers", value: "opus=8, opus-5-6=9, sonnet=1" }])
-})
-
 test("an answer's row reads it again in the voice of the model that wrote it", { options: { ...byModel, mode: "notify" } }, async ($, on) => {
   const observed = host(on)
   respondSilently(on)
@@ -1559,26 +1299,12 @@ test("an engine with a voice for the model in use alone is checked in that voice
   await $.session.start(start)
   await settle()
   expect(observed.statuses.filter(Boolean)).toEqual([])
-  expect((await $.command.run(command(""))).text).toContain("engine: ● irodori")
+  expect((await $.command.run(command(""))).text).toContain("● irodori（http://x）")
   for await (const _ of $.turn.step({ ...step, model: "claude-sonnet-5-6" })) { /* Sonnet has no voice: the engine is unset for it. */ }
   await settle()
-  expect(observed.statuses.filter(Boolean)).toEqual(["irodori unset"])
+  expect(observed.statuses.filter(Boolean)).toEqual(["irodori 未設定（/tts で確認）"])
   for await (const _ of $.turn.step({ ...step, model: "claude-opus-5-5" })) { /* Opus again. */ }
   await settle()
   expect(observed.statuses.at(-1)).toBeUndefined()
-  expect((await $.command.run(command("engine"))).text).toContain("● irodori")
-})
-
-test("/tts test reads with the voice of the model in use when the engine has no voice of its own", { options: { engine: "irodori", irodoriUrl: "http://x", irodoriVoice: "", irodoriModelVoices: "opus=a", player: "aplay" } }, async ($, on) => {
-  const observed = host(on)
-  on("session.model", () => ({ value: "claude-opus-5-5" }))
-  respondSilently(on)
-  await $.session.start(start)
-  expect((await $.command.run(command("test"))).text).toContain("testing irodori")
-  await observed.idle()
-  const asked = observed.processes.filter(e => e.argv.includes("http://x/v1/audio/speech")).map(e => JSON.parse(e.input ?? "{}").voice)
-  expect(asked).toEqual(["a"])
-  // A model without a voice of its own still says what is missing.
-  for await (const _ of $.turn.step({ ...step, model: "claude-sonnet-5-6" })) { /* Sonnet is in use. */ }
-  expect((await $.command.run(command("test"))).text).toBe("irodoriVoice is not set (/config → tts)")
+  expect((await $.command.run(command(""))).text).toContain("a（いまのモデル opus 専用の声）")
 })

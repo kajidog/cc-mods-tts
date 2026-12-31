@@ -16,6 +16,8 @@ export const NOTICE_PRIORITY = 2
 
 /** acquireCommand gave up: the wait passed its limit. */
 export const FLOOR_TIMEOUT = 3
+/** What acquireCommand writes to stderr once it has to wait: another session holds the floor, or waits for it with a higher priority. */
+export const FLOOR_TAKEN = "tts-floor: taken"
 /** guardedPlayCommand handed the floor to a session waiting with a higher priority, and played nothing. */
 export const FLOOR_YIELDED = 75
 /** guardedPlayCommand found the floor taken: this session lost it as stale. Nothing played. */
@@ -97,7 +99,7 @@ export function acquireCommand(isWindows: boolean, id: string, priority: number,
   // A fraction of a second is still a limit: 0 alone waits without one.
   const limit = Math.max(0, Math.ceil(limitSeconds))
   if (isWindows) return ps(id, priority, [
-    `$limit = ${limit}; $start = Now; $w = Join-Path (Join-Path $dir 'wait') $id`,
+    `$limit = ${limit}; $start = Now; $w = Join-Path (Join-Path $dir 'wait') $id; $isTold = $false`,
     "function Leave($code) { Remove-Item -LiteralPath $w -Force -ErrorAction SilentlyContinue; exit $code }",
     "while ($true) {",
     "$now = Now; Put $w \"$prio $now\" $true",
@@ -105,10 +107,11 @@ export function acquireCommand(isWindows: boolean, id: string, priority: number,
     "if (Stale $now) { Takeover $now }",
     "if (-not (Higher $now) -and (Create $floor \"$id $now\")) { Leave 0 }",
     `if ($limit -gt 0 -and $now - $start -ge $limit) { Leave ${FLOOR_TIMEOUT} }`,
+    `if (-not $isTold) { $isTold = $true; [Console]::Error.WriteLine('${FLOOR_TAKEN}') }`,
     "Start-Sleep -Milliseconds 200 }",
   ].join("; "))
   return sh([
-    `id=$1 prio=$2 limit=$3 w="$dir/wait/$1" start=$(date +%s)`,
+    `id=$1 prio=$2 limit=$3 w="$dir/wait/$1" start=$(date +%s) told=`,
     `trap 'rm -f "$w" "$dir/wait.$id"; exit 143' HUP INT TERM`,
     "while :; do",
     `  now=$(date +%s); put "$w" "$prio $now"`,
@@ -116,6 +119,7 @@ export function acquireCommand(isWindows: boolean, id: string, priority: number,
     `  staleat "$now" "$dir/floor" && takeover "$now"`,
     `  if ! higher "$now" && (set -C; echo "$id $now" > "$dir/floor") 2>/dev/null; then rm -f "$w"; exit 0; fi`,
     `  if [ "$limit" -gt 0 ] && [ $((now - start)) -ge "$limit" ]; then rm -f "$w"; exit ${FLOOR_TIMEOUT}; fi`,
+    `  [ -n "$told" ] || { told=1; echo "${FLOOR_TAKEN}" >&2; }`,
     "  sleep 0.2",
     "done",
   ].join("\n"), [id, priority, limit])

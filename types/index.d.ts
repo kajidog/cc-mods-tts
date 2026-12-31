@@ -1,12 +1,15 @@
-/** One choice of a picker: `value` is what the matching `/tts` command takes. */
-export type PickerOption = { value: string; label?: string }
+/**
+ * One choice of a picker: `value` is what the matching `/tts` command takes; `group`, what it is one
+ * of (a voice, its character), by which many choices are picked in two steps.
+ */
+export type PickerOption = { value: string; label?: string; group?: string }
 
 /** The settings a `/tts` command or the picker changes. */
-export type Setting = "mode" | "engine" | "voice" | "speed" | "volume"
+export type Setting = "mode" | "summary" | "engine" | "voice" | "speed" | "volume"
 
 /**
  * What a pick in the picker does: save a setting, replay a block of the conversation, or open the
- * voices for the model picked (`/tts model`).
+ * voices for the model picked.
  */
 export type PickerAction = Setting | "replay" | "model"
 
@@ -14,16 +17,20 @@ export type PickerAction = Setting | "replay" | "model"
 export type Picker = {
   action: PickerAction
   title: string
+  /** The command that takes a choice, said where the choices can only be read. */
+  usage: string
   options: PickerOption[]
   value: string
   /** Omitted when opened: start on the page containing the current value. */
   page?: number
-  /** A voice picked for this model alone (`/tts model <name>`); absent for the voice the rest read with. */
+  /** The group whose choices are listed; absent, many choices are listed by group. */
+  group?: string
+  /** A voice picked for this model alone (`/tts voice <model>`); absent for the voice the rest read with. */
   model?: string
 }
 
 /**
- * What this session is saying, for another mod to show; tts draws none of it.
+ * What this session is saying, for another mod to show; tts itself draws only that it waits, under an answer.
  * idle: nothing left to say. preparing: the next sentence is being synthesized.
  * waiting: a clip waits for another session to finish. playing: a clip plays.
  */
