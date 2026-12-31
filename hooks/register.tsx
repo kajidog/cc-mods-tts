@@ -980,7 +980,7 @@ export const register: Register = (on, options) => {
         return reply(statusText({
           config,
           speed: currentValue("speed", here()),
-          speech,
+          speech: speech.state,
           isMuted: isTurnMuted,
           directory: shortPath(place.root, home),
           pinned: pin && shortPath(pin.directory, home),

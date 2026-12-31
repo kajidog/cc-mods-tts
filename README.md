@@ -156,7 +156,6 @@ B の場合は `--plugin-dir` を付けずに起動するか、`CLAUDE_CODE_PLUG
      ~/my-app での読み上げ
        エンジン        ● voicevox（http://localhost:50021）
        声              春日部つむぎ ノーマル（いまのモデル opus 専用の声）
-                       ほかのモデル: ずんだもん ノーマル
        再生プレイヤー  ffplay（自動で選んだもの）
        フォルダの固定  なし（/tts pin で、ここだけのエンジンと声にできます）
 

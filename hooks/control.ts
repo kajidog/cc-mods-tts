@@ -142,24 +142,22 @@ export function nameIn(listed: readonly PickerOption[], engine: LoadedEngine, id
 /** What names the voices of the engine in use, asking it for their names. */
 async function voiceNames($: EngineInterface, here: Here): Promise<(id: string) => string> {
   const listed = await listVoices($, here)
-  return id => nameIn("voices" in listed ? listed.voices : [], here.engine, id)
+  return id => (id === "" ? "未設定" : nameIn("voices" in listed ? listed.voices : [], here.engine, id))
 }
 
-/** The voices the engine in use reads with, by name; undefined for one without voices. */
+/** The voice the engine in use reads the model in use with, by name; undefined for an engine without voices. */
 export async function voiceInUse($: EngineInterface, here: Here): Promise<VoiceInUse | undefined> {
-  const { voices } = here.engine
-  if (voices === undefined) return undefined
+  const { engine, model } = here
+  if (engine.voices === undefined) return undefined
   const nameOf = await voiceNames($, here)
-  const common = voices.current === "" ? "未設定" : nameOf(voices.current)
-  const byModel = Object.entries(voices.byModel).map(([name, voice]) => [name, nameOf(voice)] as const)
-  const model = modelNameOf(Object.keys(voices.byModel), here.model)
-  return { now: byModel.find(([name]) => name === model)?.[1] ?? common, model, common, byModel }
+  const names = Object.keys(engine.voices.byModel)
+  return { now: nameOf(voiceOf(engine, model) ?? engine.voices.current), model: modelNameOf(names, model), isByModel: names.length > 0 }
 }
 
 /** The engine in use and its common voice, as replies name the two. */
 export async function engineAndVoice($: EngineInterface, here: Here): Promise<string> {
-  const voice = await voiceInUse($, here)
-  return voice === undefined ? here.config.engine : `${here.config.engine}・${voice.common}`
+  const { config, engine } = here
+  return engine.voices === undefined ? config.engine : `${config.engine}・${(await voiceNames($, here))(engine.voices.current)}`
 }
 
 /** What the picker offers; its pane, reading it while drawn, is drawn again as it changes. */

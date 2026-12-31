@@ -12,14 +12,14 @@ export type EngineCheck = "ok" | "down" | "unset"
 /** An engine as checked just now. */
 export type Checked = { name: EngineName; engine: LoadedEngine; check: EngineCheck }
 
-/** The voices of the engine in use, by name; `model` is the name whose own voice reads the model in use. */
-export type VoiceInUse = { now: string; model: string | undefined; common: string; byModel: readonly (readonly [model: string, voice: string])[] }
+/** The voice the model in use is read with, by name. Where models have voices of their own (`isByModel`), `model` is the name whose it is; undefined, it is the common one. */
+export type VoiceInUse = { now: string; model: string | undefined; isByModel: boolean }
 
 export type Status = {
   config: TtsConfig
   /** As set, which every engine but a command reads with. */
   speed: string
-  speech: SpeechState
+  speech: SpeechState["state"]
   /** `/tts stop` muted the turn, or the one before the next. */
   isMuted: boolean
   /** Where the session runs, and the directory whose pin is in effect there, as shown. */
@@ -46,7 +46,7 @@ export function statusText(status: Status): string {
   const failure = engine.check === "ok" || fallback?.check === "ok" ? status.failure : undefined
   const now: [string, string][] = [
     [TITLES.engine, noted(checkedLine(engine), ...fixesOf(engine, fallback))],
-    ...(voice === undefined ? [] : [["声", voiceLines(voice)] as [string, string]]),
+    ...(voice === undefined ? [] : [["声", voiceLine(voice)] as [string, string]]),
     [TITLES.player, status.player ?? noted(...NO_PLAYER)],
     ["フォルダの固定", pinLine(status)],
     ...(failure === undefined ? [] : [["直前の失敗", shorten(failure, 200)] as [string, string]]),
@@ -107,12 +107,11 @@ export function shortPath(directory: string, home: string | undefined): string {
 
 function headline({ config, speech, isMuted }: Status): string {
   if (!config.isEnabled) return "オフ（/tts on で読み上げます）"
-  const text = shorten(speech.text ?? "", 50)
-  switch (speech.state) {
+  switch (speech) {
     case "playing":
-      return `オン（読んでいます:「${text}」）`
+      return "オン（読んでいます）"
     case "waiting":
-      return `オン（ほかのセッションが読み終わるのを待っています:「${text}」）`
+      return "オン（ほかのセッションが読み終わるのを待っています）"
     case "preparing":
       return "オン（次の音声を作っています）"
     default:
@@ -120,11 +119,9 @@ function headline({ config, speech, isMuted }: Status): string {
   }
 }
 
-/** The voice the model in use is read with, then, a line each, the ones the others are. */
-function voiceLines({ now, model, common, byModel }: VoiceInUse): string {
-  if (byModel.length === 0) return now
-  const others = [...byModel.filter(([name]) => name !== model), ...(model === undefined ? [] : [["ほかのモデル", common] as const])]
-  return [`${now}（${model === undefined ? COMMON_VOICE : `いまのモデル ${model} 専用の声`}）`, ...others.map(([name, voice]) => `${name}: ${voice}`)].join("\n")
+/** The voice the model in use is read with, and whose it is where models have voices of their own. */
+function voiceLine({ now, model, isByModel }: VoiceInUse): string {
+  return isByModel ? `${now}（${model === undefined ? COMMON_VOICE : `いまのモデル ${model} 専用の声`}）` : now
 }
 
 function pinLine({ directory, pinned }: Status): string {

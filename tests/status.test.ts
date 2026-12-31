@@ -14,13 +14,13 @@ const checked = (name: EngineName, check: EngineCheck) => ({ name, engine: ENGIN
 const usual: Status = {
   config: toConfig(options),
   speed: "1.1",
-  speech: { state: "idle", text: null },
+  speech: "idle",
   isMuted: false,
   directory: "~/app",
   pinned: undefined,
   engine: checked("voicevox", "ok"),
   fallback: undefined,
-  voice: { now: "ずんだもん ノーマル", model: undefined, common: "ずんだもん ノーマル", byModel: [] },
+  voice: { now: "ずんだもん ノーマル", model: undefined, isByModel: false },
   player: "ffplay（自動で選んだもの）",
   failure: undefined,
 }
@@ -53,11 +53,11 @@ describe("statusText", () => {
     ])
   })
 
-  test("opens with what is being said", async () => {
+  test("opens with whether it is reading, or what it waits for", async () => {
     const opens = (status: Partial<Status>, set?: Partial<Record<string, unknown>>) => said(status, set).split("\n")[0]
-    expect(opens({ speech: { state: "playing", text: "終わりました。" } })).toBe("オン（読んでいます:「終わりました。」）")
-    expect(opens({ speech: { state: "waiting", text: "終わりました。" } })).toContain("ほかのセッションが読み終わるのを待っています")
-    expect(opens({ speech: { state: "preparing", text: null } })).toBe("オン（次の音声を作っています）")
+    expect(opens({ speech: "playing" })).toBe("オン（読んでいます）")
+    expect(opens({ speech: "waiting" })).toBe("オン（ほかのセッションが読み終わるのを待っています）")
+    expect(opens({ speech: "preparing" })).toBe("オン（次の音声を作っています）")
     expect(opens({ isMuted: true })).toContain("/tts stop で止めました")
     expect(opens({}, { enabled: false })).toBe("オフ（/tts on で読み上げます）")
   })
@@ -73,11 +73,9 @@ describe("statusText", () => {
     expect(said({ fallback: checked("irodori", "unset") })).toContain("○ irodori: 声が決まっていません\n                              → /tts config の「Irodori の声」に書く")
   })
 
-  test("the voice of the model in use comes first, then the other models', a line each", async () => {
-    const voice = { now: "春日部つむぎ", model: "opus", common: "ずんだもん", byModel: [["opus", "春日部つむぎ"], ["sonnet", "四国めたん"]] } as const
-    const beneath = "\n                  "
-    expect(said({ voice })).toContain(`  声              春日部つむぎ（いまのモデル opus 専用の声）${beneath}sonnet: 四国めたん${beneath}ほかのモデル: ずんだもん\n  再生プレイヤー`)
-    expect(said({ voice: { ...voice, now: "ずんだもん", model: undefined } })).toContain(`ずんだもん（共通の声）${beneath}opus: 春日部つむぎ${beneath}sonnet: 四国めたん\n  再生プレイヤー`)
+  test("the voice is the one of the model in use, and says whose it is where models have their own", async () => {
+    expect(said({ voice: { now: "春日部つむぎ", model: "opus", isByModel: true } })).toContain("\n  声              春日部つむぎ（いまのモデル opus 専用の声）\n  再生プレイヤー")
+    expect(said({ voice: { now: "ずんだもん", model: undefined, isByModel: true } })).toContain("\n  声              ずんだもん（共通の声）\n  再生プレイヤー")
     expect(said({ voice: undefined })).not.toContain("  声 ")
   })
 
