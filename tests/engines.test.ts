@@ -36,6 +36,24 @@ describe("engines", () => {
     expect(ENGINES.irodori.load(options({ irodoriUrl: "http://x" })).stream).toBeUndefined()
   })
 
+  test("a model's voice reads in place of the one set, and voices by model save to the engine's own key", async () => {
+    const engine = ENGINES.voicevox.load(options({ voicevoxUrl: "http://x", voicevoxSpeaker: 3, voicevoxModelSpeakers: "opus=8" }))
+    const [query, synthesis] = engine.synthesis("あ", "/tmp/a.wav", "8")
+    expect(query?.argv).toContain("http://x/audio_query?speaker=8&text=%E3%81%82")
+    expect(synthesis?.argv).toContain("http://x/synthesis?speaker=8")
+    expect(engine.stream?.("あ", "8")[1]?.argv).toContain("http://x/streaming_synthesis?speaker=8&segment_length=1")
+    expect(engine.synthesis("あ", "/tmp/a.wav")[1]?.argv).toContain("http://x/synthesis?speaker=3")
+    expect(engine.voices?.byModel).toEqual({ opus: "8" })
+    expect(engine.voices?.selectByModel({ opus: "8", haiku: "2" })).toEqual({ key: "tts.voicevoxModelSpeakers", value: "opus=8, haiku=2" })
+
+    // A model with a voice of its own reads with no voice set for the rest.
+    const irodori = ENGINES.irodori.load(options({ irodoriUrl: "http://x", irodoriVoice: "", irodoriModelVoices: "sonnet=b" }))
+    expect(JSON.parse(String(irodori.synthesis("a", "/tmp/a.wav", "b")[0]?.stdin)).voice).toBe("b")
+    expect(() => irodori.synthesis("a", "/tmp/a.wav")).toThrow("irodoriVoice")
+    expect(irodori.voices?.byModel).toEqual({ sonnet: "b" })
+    expect(irodori.voices?.selectByModel({})).toEqual({ key: "tts.irodoriModelVoices", value: "" })
+  })
+
   test("each engine says how to check that it answers", async () => {
     expect(ENGINES.irodori.load(options({ irodoriUrl: "http://x/" })).probe).toContain("http://x/health")
     expect(ENGINES.voicevox.load(options({ voicevoxUrl: "http://x" })).probe).toContain("http://x/version")

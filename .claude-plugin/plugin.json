@@ -137,6 +137,12 @@
       "description": "Reference voice id registered on the Irodori server.",
       "default": ""
     },
+    "irodoriModelVoices": {
+      "type": "string",
+      "title": "TTS: Irodori voice per model",
+      "description": "A voice id for each model, so you hear which model speaks: opus=a, sonnet=b. A name matches the models whose id contains it (opus: claude-opus-5-5), the longest such name winning; other models read with 'TTS: Irodori voice'. /tts model sets this.",
+      "default": ""
+    },
     "voicevoxUrl": {
       "type": "string",
       "title": "TTS: VOICEVOX URL",
@@ -148,6 +154,12 @@
       "title": "TTS: VOICEVOX speaker",
       "description": "Style id passed as speaker (3: ずんだもん ノーマル).",
       "default": 3
+    },
+    "voicevoxModelSpeakers": {
+      "type": "string",
+      "title": "TTS: VOICEVOX speaker per model",
+      "description": "A style id for each model, so you hear which model speaks: opus=3, sonnet=2, haiku=8. A name matches the models whose id contains it (opus: claude-opus-5-5), the longest such name winning; other models read with 'TTS: VOICEVOX speaker'. /tts model sets this.",
+      "default": ""
     },
     "command": {
       "type": "string",

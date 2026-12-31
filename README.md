@@ -156,6 +156,7 @@ B の場合は `--plugin-dir` を付けずに起動するか、`CLAUDE_CODE_PLUG
 | `/tts summary [on\|off]` | 長い回答の要約だけ読むかどうか（下記）。引数なしで今の値を表示 |
 | `/tts engine [name]` | エンジン切替。引数なしで各エンジンが応答するか（ok / down / unset）を表示 |
 | `/tts voice [id]` | 引数なしで声を選ぶペインを開く（↑↓で移動、Enter で決定、Esc で閉じる）。id 指定で直接設定 |
+| `/tts model [name] [id]` | モデルごとの声（下記）。引数なしでモデルを選ぶペイン、name だけでそのモデルの声を選ぶペインを開く。id を `off` にするとやめる |
 | `/tts speed [n]` / `/tts volume [n]` | 速度・音量（1 が等倍）。引数なしで候補を選ぶペインを開く |
 
 回答が終わるたびに、その下に「▶ 読み上げ」ボタンの行を置きます。押すと、その回答を文字数の上限なしで最初から読み直します。その回答を読んでいる間は「■ 止める」に変わり、押すと止まります。行は画面だけのもので、Claude には渡りません。`--resume` で再開した会話には出ず、ボタンが使えるのは最新の50件までです。いらなければ `/config` の `TTS: Replay button under answers` をオフにしてください。
@@ -163,6 +164,24 @@ B の場合は `--plugin-dir` を付けずに起動するか、`CLAUDE_CODE_PLUG
 読み上げ中にプロンプトで Esc を押すと、読み上げを止めます。止めるのは Claude が何もしていないときだけで、Claude が動いている間の Esc はこれまで通り Claude を止めます（そのときも読み上げは止まります）。入力補完の候補が出ているときの Esc は、候補を閉じるだけです。ターミナルでだけ働きます。いらなければ `/config` の `TTS: Stop on Esc` をオフにしてください。
 
 声の候補が多い場合は64件ずつ表示します。`p` / `n`（Previous / Next）でページを切り替え、↑↓と Enter で選択できます。最初は現在の声があるページを開きます。
+
+### モデルごとに声を変える
+
+モデルごとに声を決めておくと、画面を見なくても、どのモデルが話しているか声で分かります。
+
+```
+/tts model opus 3      # Opus は ずんだもん ノーマル
+/tts model sonnet 2    # Sonnet は 四国めたん ノーマル
+/tts model haiku 8     # Haiku は 春日部つむぎ ノーマル
+```
+
+id は `/tts voice` の一覧と同じです（上は VOICEVOX の例）。`/tts model` だけで、モデル（fable / opus / sonnet / haiku と、声を決めた名前）と今の声の一覧を開き、選ぶとそのモデルの声の一覧を開きます。`/tts model opus` で Opus の声の一覧を直接開きます。
+
+- 名前はモデルの id の一部です。`opus` は `claude-opus-5-5` にも `claude-opus-5-6[1m]` にも合います。合う名前が複数あれば長い方を使うので、`opus=3, opus-5-6=9` なら Opus 5.6 だけ別の声にできます。大文字・小文字は区別しません。
+- どの名前にも合わないモデルは、`/tts voice` で選んだ声で読みます。`/tts model opus off` で Opus 専用の声をやめます。
+- 返答は、その返答を書いたモデルの声で読みます（フォールバックで別のモデルが答えた返答も、そのモデルの声）。通知・`/tts test`・`/tts replay`・別の Mod からの `$.tts.speak` は、今使っているモデルの声で読みます。`/model` で切り替えたら、次の通知から新しいモデルの声になります。回答の下の読み直しボタンは、その回答を書いたモデルの声で読みます。
+- 声はエンジンごとに別で、`/config` の `TTS: VOICEVOX speaker per model`（`voicevoxModelSpeakers`）と `TTS: Irodori voice per model`（`irodoriModelVoices`）に `opus=3, sonnet=2` の形で入ります。`/config` で直接書いてもかまいません。フォールバックのエンジンで読むときは、そのエンジンのモデルごとの声を使います。engine=command には声がないので使えません。
+- `/tts pin` でディレクトリに声を固定していても、モデルの声が優先です。
 
 ### 読み上げモード
 
@@ -250,8 +269,10 @@ B の場合は `--plugin-dir` を付けずに起動するか、`CLAUDE_CODE_PLUG
 | TTS: Read the summary only（`summary`） | 長い回答の1行目に要約を書くよう Claude に頼み、要約があればそれだけ読む（stream / final モード）。`/tts summary on` / `off` と同じ | false |
 | TTS: Irodori URL（`irodoriUrl`） | Irodori-TTS の URL | `http://localhost:8088` |
 | TTS: Irodori voice（`irodoriVoice`） | Irodori の声（`/tts voice` で選べる） | （未設定） |
+| TTS: Irodori voice per model（`irodoriModelVoices`） | モデルごとの Irodori の声。`opus=a, sonnet=b` の形（`/tts model` で選べる。上記） | （未設定） |
 | TTS: VOICEVOX URL（`voicevoxUrl`） | VOICEVOX 互換エンジンの URL（AivisSpeech は `http://localhost:10101`） | `http://localhost:50021` |
 | TTS: VOICEVOX speaker（`voicevoxSpeaker`） | VOICEVOX のスタイル id（`/tts voice` で選べる） | 3 |
+| TTS: VOICEVOX speaker per model（`voicevoxModelSpeakers`） | モデルごとの VOICEVOX のスタイル id。`opus=3, sonnet=2` の形（`/tts model` で選べる。上記） | （未設定） |
 | TTS: Command（`command`） | engine=command のときのコマンド。空白区切り、`{out}` が書き出す wav のパスに置き換わり、本文は標準入力で渡る | （未設定） |
 | TTS notice: done / error / refusal（`noticeDone` / `noticeError` / `noticeRefusal`） | notify モードでターン終了時に言う文 | 完了しました。/ エラーで止まりました。/ 応答できませんでした。 |
 | TTS notice: question（`noticeQuestion`） | 質問が1件出たとき、質問文の前に言う文 | 質問があります。 |
@@ -318,7 +339,7 @@ API は early access のため、Claude Code の更新で変わることがあ�
 | キー | 中身 |
 |---|---|
 | `{ plugin: "tts", key: "speech" }` | `state`（`idle` / `preparing` / `waiting` / `playing`）と、待っている・読んでいる文の `text` |
-| `{ plugin: "tts", key: "engine" }` | 使っているエンジンの `name`・`voice` と `status`（`checking` / `ok` / `down` / `unset` / `off`） |
+| `{ plugin: "tts", key: "engine" }` | 使っているエンジンの `name`・`voice`（`/tts voice` の声。モデルごとの声は含まない）と `status`（`checking` / `ok` / `down` / `unset` / `off`） |
 
 `ui.render` の中で `$.state.get` すると、値が変わるたびに描き直されます。書けるのはこの Mod だけです。
 

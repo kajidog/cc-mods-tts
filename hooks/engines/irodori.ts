@@ -1,3 +1,4 @@
+import { formatModelVoices, parseModelVoices } from "../model-voices"
 import { curlPost, curlProbe, type Engine, trimSlash } from "./engine"
 
 /** Irodori-TTS: an OpenAI-style /v1/audio/speech with reference voices. */
@@ -9,12 +10,13 @@ export const irodori: Engine = {
       voice: voice || "voice unset: /tts voice",
       location: url,
       probe: curlProbe(`${url}/health`),
-      synthesis: (text, out) => {
-        if (voice === "") throw new Error("irodoriVoice is not set (/config → tts)")
+      synthesis: (text, out, modelVoice) => {
+        const used = modelVoice ?? voice
+        if (used === "") throw new Error("irodoriVoice is not set (/config → tts)")
         const body = JSON.stringify({
           model: "irodori-tts",
           input: text,
-          voice,
+          voice: used,
           response_format: "wav",
           speed: Number(options.speed),
         })
@@ -25,6 +27,8 @@ export const irodori: Engine = {
         parse: body => (JSON.parse(body) as { data: { id: string }[] }).data.map(listed => ({ value: listed.id })),
         current: voice,
         select: id => ({ key: "tts.irodoriVoice", value: id }),
+        byModel: parseModelVoices(String(options.irodoriModelVoices ?? "")),
+        selectByModel: voices => ({ key: "tts.irodoriModelVoices", value: formatModelVoices(voices) }),
       },
     }
   },

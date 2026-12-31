@@ -1390,3 +1390,195 @@ test("a stop ends what Claude Code plays for the player claude", { options: { ..
   await settle()
   expect(observed.audio.stopped).toBe(1)
 })
+
+const byModel = { ...voicevox, player: "aplay", voicevoxModelSpeakers: "opus=8, opus-5-6=9" }
+const synthesized = (observed: ReturnType<typeof host>) => observed.processes.map(synthesisOf).filter(Boolean)
+
+/** Responses with no text: a step only names the model in use. */
+function respondSilently(on: On) {
+  on("turn.step", async function* (_, e) {
+    yield { kind: "stop", ref: 1, stopReason: "end_turn", usage: null }
+    return { ...stepResult, turnId: e.turnId, index: e.index }
+  })
+}
+
+test("each response is read in the voice of the model that wrote it, the longest name matching", { options: byModel }, async ($, on) => {
+  const observed = host(on)
+  on("turn.step", async function* (_, e) {
+    yield { kind: "text", ref: 1, index: 0, text: "読みます。" }
+    return { ...stepResult, turnId: e.turnId, index: e.index }
+  })
+  await $.session.start(start)
+  for (const model of ["claude-opus-5-5", "claude-opus-5-6[1m]", "claude-sonnet-5-6"]) {
+    for await (const _ of $.turn.step({ ...step, model })) { /* One response of this model. */ }
+    await observed.idle()
+  }
+  await settle()
+  expect(synthesized(observed)).toEqual(["http://x/synthesis?speaker=8", "http://x/synthesis?speaker=9", "http://x/synthesis?speaker=3"])
+})
+
+test("a notice and a final answer are read in the voice of the model in use, from the start and after /model", { options: { ...byModel, mode: "final" } }, async ($, on) => {
+  const observed = host(on)
+  on("session.model", () => ({ value: "claude-opus-5-5" }))
+  on("classic.PostModelSwitch", () => ({}))
+  respondSilently(on)
+  await $.session.start(start)
+  await $.command.run(command("test"))
+  await observed.idle()
+  await $.classic.PostModelSwitch({
+    from_model: "claude-opus-5-5",
+    to_model: "claude-sonnet-5-6",
+    requested_model: "sonnet",
+    source: "command",
+    context_tokens: 0,
+    prompt_cache_warm: false,
+    cache_ttl: "5m",
+    estimated_cache_write_usd: 0,
+    pricing: "catalog",
+  })
+  await $.command.run(command("test"))
+  await observed.idle()
+  for await (const _ of $.turn.step({ ...step, model: "claude-opus-5-6" })) { /* The answer's response. */ }
+  await $.turn.complete(completed("答えです。"))
+  await observed.idle()
+  await settle()
+  expect(synthesized(observed)).toEqual(["http://x/synthesis?speaker=8", "http://x/synthesis?speaker=3", "http://x/synthesis?speaker=9"])
+})
+
+test("a notice is cached for each voice it is said in", { options: byModel }, async ($, on) => {
+  const observed = host(on)
+  respondSilently(on)
+  await $.session.start(start)
+  for (const model of ["claude-opus-5-5", "claude-sonnet-5-6", "claude-opus-5-5"]) {
+    for await (const _ of $.turn.step({ ...step, model })) { /* The model in use changes. */ }
+    await $.session.state({ status: "waiting", waitingFor: "input needed" })
+    await $.session.state({ status: "idle" })
+    await observed.idle()
+  }
+  await settle()
+  // Opus's notice is synthesized once and said again from its file.
+  expect(synthesized(observed)).toEqual(["http://x/synthesis?speaker=8", "http://x/synthesis?speaker=3"])
+  expect(observed.plays()).toHaveLength(3)
+})
+
+test("/tts model sets, lists and removes a model's voice", { options: byModel }, async ($, on) => {
+  host(on)
+  const saved: unknown[] = []
+  on("config.set", (_, e) => {
+    saved.push(e.value)
+    return { value: e.value }
+  })
+  on("ui.open", () => ({ value: { isPlaced: false, reason: "no pane" } }))
+  on("http.fetch", () => ({ value: { status: 200, ok: true, headers: {}, text: JSON.stringify([
+    { name: "ずんだもん", styles: [{ id: 3, name: "ノーマル" }] },
+    { name: "春日部つむぎ", styles: [{ id: 8, name: "ノーマル" }] },
+  ]) } }))
+  respondSilently(on)
+  await $.session.start(start)
+  for await (const _ of $.turn.step({ ...step, model: "claude-opus-5-5" })) { /* Opus is in use. */ }
+  expect((await $.command.run(command("model Sonnet 2"))).text).toBe("voicevox voice for sonnet: default → 2")
+  expect((await $.command.run(command("model opus off"))).text).toBe("voicevox voice for opus: 8 → default")
+  expect((await $.command.run(command("model haiku off"))).text).toBe("haiku has no voice of its own: it reads with the voicevox voice")
+  expect(saved).toEqual(["opus=8, opus-5-6=9, sonnet=2", "opus-5-6=9"])
+  expect((await $.command.run(command("model"))).text).toBe([
+    "voicevox voice per model (now: claude-opus-5-5); /tts model <name> <id> sets one, /tts model <name> off removes it:",
+    "  fable    default",
+    "  opus     8: 春日部つむぎ ノーマル  ← now",
+    "  sonnet   default",
+    "  haiku    default",
+    "  opus-5-6 9",
+  ].join("\n"))
+  expect((await $.command.run(command("model opus"))).text).toBe([
+    "voicevox voice for opus (/tts model opus <id>):",
+    "  off: 既定の声に戻す",
+    "  3: ずんだもん ノーマル",
+    "  8: 春日部つむぎ ノーマル",
+  ].join("\n"))
+  expect((await $.command.run(command(""))).text).toContain("voice per model: opus=8, opus-5-6=9 (now claude-opus-5-5: 8; /tts model)")
+})
+
+test("the model picker opens the picked model's voices, and a pick there saves that model's voice", { options: byModel }, async ($, on) => {
+  host(on)
+  const saved: unknown[] = []
+  const opened: string[] = []
+  on("config.set", (_, e) => {
+    saved.push({ key: e.key, value: e.value })
+    return { value: e.value }
+  })
+  on("ui.open", (_, e) => {
+    opened.push(e.title ?? "")
+    return { value: { isPlaced: true } }
+  })
+  on("ui.close", () => ({ value: undefined }))
+  on("http.fetch", () => ({ value: { status: 200, ok: true, headers: {}, text: JSON.stringify([
+    { name: "ずんだもん", styles: [{ id: 3, name: "ノーマル" }, { id: 1, name: "あまあま" }] },
+  ]) } }))
+  await $.session.start(start)
+  expect((await $.command.run(command("model"))).text).toBe("pick a model in the pane, then its voice (Esc closes it)")
+  const mount = () => $.ui.mount({
+    plugin: "tts", surface: "terminal", component: "Pane", requestId: "tts-picker",
+    props: { title: "tts", isFocused: true, bodyColumns: 80, placement: "inline", scroll: { offset: 0, bodyRows: 14 }, view: {} },
+  })
+  const models = await mount()
+  const offered = (await models.find({ type: "Select" }))?.props.options as { value: string }[]
+  expect(offered.map(option => option.value)).toEqual(["fable", "opus", "sonnet", "haiku", "opus-5-6"])
+  await models.select({ key: "model-0", value: "sonnet" })
+  await models.unmount()
+  const voices = await mount()
+  const listed = (await voices.find({ type: "Select" }))?.props.options as { value: string }[]
+  // Sonnet has no voice of its own yet: nothing to remove, and the engine's voice is where the pick starts.
+  expect(listed.map(option => option.value)).toEqual(["3", "1"])
+  expect((await voices.find({ type: "Select" }))?.props.value).toBe("3")
+  await voices.select({ key: "voice-sonnet-0", value: "1" })
+  await voices.unmount()
+  expect(opened).toEqual(["tts model", "tts voice"])
+  expect(saved).toEqual([{ key: "tts.voicevoxModelSpeakers", value: "opus=8, opus-5-6=9, sonnet=1" }])
+})
+
+test("an answer's row reads it again in the voice of the model that wrote it", { options: { ...byModel, mode: "notify" } }, async ($, on) => {
+  const observed = host(on)
+  respondSilently(on)
+  await $.session.start(start)
+  for await (const _ of $.turn.step({ ...step, model: "claude-opus-5-5" })) { /* Opus answers. */ }
+  await $.turn.complete(completed("答えです。"))
+  await observed.idle()
+  for await (const _ of $.turn.step({ ...step, model: "claude-sonnet-5-6" })) { /* Then Sonnet is in use. */ }
+  const ui = await mountRow($, "answer-1")
+  await ui.press({ key: "replay" })
+  await observed.idle()
+  await settle()
+  // The notice that the turn ended, then the answer read again.
+  expect(synthesized(observed)).toEqual(["http://x/synthesis?speaker=8", "http://x/synthesis?speaker=8"])
+  await ui.unmount()
+})
+
+test("an engine with a voice for the model in use alone is checked in that voice, and again as the model changes", { options: { engine: "irodori", irodoriUrl: "http://x", irodoriVoice: "", irodoriModelVoices: "opus=a", player: "aplay" } }, async ($, on) => {
+  const observed = host(on)
+  on("session.model", () => ({ value: "claude-opus-5-5" }))
+  respondSilently(on)
+  await $.session.start(start)
+  await settle()
+  expect(observed.statuses.filter(Boolean)).toEqual([])
+  expect((await $.command.run(command(""))).text).toContain("engine: ● irodori")
+  for await (const _ of $.turn.step({ ...step, model: "claude-sonnet-5-6" })) { /* Sonnet has no voice: the engine is unset for it. */ }
+  await settle()
+  expect(observed.statuses.filter(Boolean)).toEqual(["irodori unset"])
+  for await (const _ of $.turn.step({ ...step, model: "claude-opus-5-5" })) { /* Opus again. */ }
+  await settle()
+  expect(observed.statuses.at(-1)).toBeUndefined()
+  expect((await $.command.run(command("engine"))).text).toContain("● irodori")
+})
+
+test("/tts test reads with the voice of the model in use when the engine has no voice of its own", { options: { engine: "irodori", irodoriUrl: "http://x", irodoriVoice: "", irodoriModelVoices: "opus=a", player: "aplay" } }, async ($, on) => {
+  const observed = host(on)
+  on("session.model", () => ({ value: "claude-opus-5-5" }))
+  respondSilently(on)
+  await $.session.start(start)
+  expect((await $.command.run(command("test"))).text).toContain("testing irodori")
+  await observed.idle()
+  const asked = observed.processes.filter(e => e.argv.includes("http://x/v1/audio/speech")).map(e => JSON.parse(e.input ?? "{}").voice)
+  expect(asked).toEqual(["a"])
+  // A model without a voice of its own still says what is missing.
+  for await (const _ of $.turn.step({ ...step, model: "claude-sonnet-5-6" })) { /* Sonnet is in use. */ }
+  expect((await $.command.run(command("test"))).text).toBe("irodoriVoice is not set (/config → tts)")
+})
