@@ -940,7 +940,7 @@ export const register: Register = (on, options) => {
         const texts = toSentences(text)
         if (texts.length === 0) return { text: "no text to read after formatting" }
         try {
-          engine.synthesis(text, "probe.wav")
+          engine.synthesis(text, "probe.wav", voiceOf(engine, currentModel))
         } catch (error) {
           if (fallback === undefined) return { text: error instanceof Error ? error.message : String(error) }
         }

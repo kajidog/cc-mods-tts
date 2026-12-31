@@ -1568,3 +1568,17 @@ test("an engine with a voice for the model in use alone is checked in that voice
   expect(observed.statuses.at(-1)).toBeUndefined()
   expect((await $.command.run(command("engine"))).text).toContain("● irodori")
 })
+
+test("/tts test reads with the voice of the model in use when the engine has no voice of its own", { options: { engine: "irodori", irodoriUrl: "http://x", irodoriVoice: "", irodoriModelVoices: "opus=a", player: "aplay" } }, async ($, on) => {
+  const observed = host(on)
+  on("session.model", () => ({ value: "claude-opus-5-5" }))
+  respondSilently(on)
+  await $.session.start(start)
+  expect((await $.command.run(command("test"))).text).toContain("testing irodori")
+  await observed.idle()
+  const asked = observed.processes.filter(e => e.argv.includes("http://x/v1/audio/speech")).map(e => JSON.parse(e.input ?? "{}").voice)
+  expect(asked).toEqual(["a"])
+  // A model without a voice of its own still says what is missing.
+  for await (const _ of $.turn.step({ ...step, model: "claude-sonnet-5-6" })) { /* Sonnet is in use. */ }
+  expect((await $.command.run(command("test"))).text).toBe("irodoriVoice is not set (/config → tts)")
+})
