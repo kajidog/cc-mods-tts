@@ -17,7 +17,7 @@ export function host(on: On, blockedInput?: string, isWindows = false) {
   const started = new Promise<void>(resolve => { onStarted = resolve })
   const cancelled: string[] = []
   // The exit code of the floor's commands; every one succeeds unless a test says otherwise.
-  // "block" waits until the command is cancelled, or until `unblock` lets every blocked one succeed.
+  // "block" waits until the command is cancelled, or until `unblock` lets every blocked one succeed: another session has the floor.
   // `isMarked` false plays a player that exits 75 or 76 itself, saying nothing of the floor.
   // `playError` is what starting the next player throws, once, as a player that cannot run does.
   const unblocked: (() => void)[] = []
@@ -129,6 +129,7 @@ export function host(on: On, blockedInput?: string, isWindows = false) {
     if (kind !== undefined) {
       const code = floor.exit(kind, e.argv)
       if (code === "block") {
+        if (kind === "acquire") yield { stream: "stderr" as const, text: "tts-floor: taken\n" }
         const isReleased = await new Promise<boolean>(resolve => {
           next.signal.addEventListener("abort", () => resolve(false))
           unblocked.push(() => resolve(true))

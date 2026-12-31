@@ -30,7 +30,7 @@ export type Picker = {
 }
 
 /**
- * What this session is saying, for another mod to show; tts draws none of it.
+ * What this session is saying, for another mod to show; tts itself draws only that it waits, under an answer.
  * idle: nothing left to say. preparing: the next sentence is being synthesized.
  * waiting: a clip waits for another session to finish. playing: a clip plays.
  */

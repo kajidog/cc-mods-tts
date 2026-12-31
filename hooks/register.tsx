@@ -39,6 +39,7 @@ import {
   ANSWER_PRIORITY,
   acquireCommand,
   FLOOR_LOST,
+  FLOOR_TAKEN,
   FLOOR_TIMEOUT,
   FLOOR_YIELDED,
   floorOutcome,
@@ -834,8 +835,10 @@ export const register: Register = (on, options) => {
             return
           }
           waiting = { clip, priority, isLimited: deadline !== undefined }
-          publishSpeech({ state: "waiting", text: clip.text })
-          const waited = await floorProcess.read($.process.spawn({ argv: acquireCommand(isWindows, floorName, priority, limit) }))
+          // The floor is free most of the time: it is a wait only once another session is found to have it.
+          const waited = await floorProcess.read($.process.spawn({ argv: acquireCommand(isWindows, floorName, priority, limit) }), stderr => {
+            if (stderr.includes(FLOOR_TAKEN) && isLive(clip)) publishSpeech({ state: "waiting", text: clip.text })
+          })
           waiting = undefined
           // Cleared on every way out, a stop's included: a flag left set would keep later waits from restarting.
           const isRestarted = isRewaiting
@@ -855,7 +858,7 @@ export const register: Register = (on, options) => {
           }
           if (waited.code !== 0) {
             isFloorBroken = true
-            $.ui.log(`tts: playback is not shared with other sessions: ${(waited.stderr || `exit ${waited.code}`).trim().slice(0, 200)}`, { to: "debug" })
+            $.ui.log(`tts: playback is not shared with other sessions: ${`exit ${waited.code} ${waited.stderr}`.trim().slice(0, 200)}`, { to: "debug" })
             await giveBackFloor()
             continue
           }
@@ -1258,6 +1261,8 @@ export const register: Register = (on, options) => {
     if (row === undefined) return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
     const isReading = reading === row.id
+    // Asked for the row being read alone: it is drawn again with every sentence.
+    const isWaiting = isReading && (await read($, speechState)).state === "waiting"
     const readAgain = async () => {
       if (!isEnabled) return $.ui.toast("tts: オフです。/tts on で読み上げます")
       await replay(row.text, row.model)
@@ -1272,7 +1277,7 @@ export const register: Register = (on, options) => {
           dimColor={!isReading}
           onPress={() => (isReading ? stop() : readAgain())}
         />
-        {isReading && <Text dimColor> 読み上げ中</Text>}
+        {isReading && <Text dimColor>{isWaiting ? " ほかのセッションの順番待ち" : " 読み上げ中"}</Text>}
       </Box>
     )
   })
