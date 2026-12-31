@@ -240,6 +240,13 @@ export const register: Register = (on, options) => {
   let replayChoices: string[] = []
   // Set by session.start: probes the engine in use and shows the result.
   let recheckEngine = () => {}
+  // The voice the engine in use was last checked with: the model in use's, which may be all the engine needs.
+  let checkedVoice: string | undefined
+  /** Notes the model in use; where its voice is another, the engine is checked again with it. */
+  const useModel = (model: string | undefined) => {
+    currentModel = model
+    if (voiceOf(engine, model) !== checkedVoice) recheckEngine()
+  }
   // The engine that answered streams with no WAV and files with one: it is not asked to stream again.
   // Loaded anew by a switch or a pin, an engine is asked again.
   let refusedStream: LoadedEngine | undefined
@@ -404,9 +411,9 @@ export const register: Register = (on, options) => {
     const started = await next(e)
     isWindows = (await $.env.get("OS")) === "Windows_NT"
     cwd = await $.session.cwd()
-    applyPins(toPins(await $.store.get(PINS_KEY)))
     // Known before the first response, so a notice or a test is read in its voice; a reload asks again.
     currentModel = (await $.session.model().catch(() => undefined)) ?? currentModel
+    applyPins(toPins(await $.store.get(PINS_KEY)))
     player = config.player === "auto" ? (await $.process.run(findPlayerCommand(isWindows))).stdout.trim() || undefined : config.player
     if (player === undefined) $.ui.toast("tts: no audio player found (ffplay, paplay, aplay, afplay, powershell.exe)")
 
@@ -867,7 +874,8 @@ export const register: Register = (on, options) => {
       publishEngine("checking")
       const checked = engine
       const news = ++engineNews
-      void checkEngine($, checked).then(state => {
+      checkedVoice = voiceOf(engine, currentModel)
+      void checkEngine($, checked, checkedVoice).then(state => {
         if (checked !== engine || news !== engineNews) return
         if (state === "ok") publishEngine("ok")
         else showEngineIssue(`${config.engine} ${state}`)
@@ -1034,7 +1042,7 @@ export const register: Register = (on, options) => {
         const name = rest[0]
         if (name === undefined) {
           const names = Object.keys(ENGINES) as EngineName[]
-          const rows = await Promise.all(names.map(each => engineRow($, each, ENGINES[each].load(options, isWindows), config)))
+          const rows = await Promise.all(names.map(each => engineRow($, each, ENGINES[each].load(options, isWindows), config, currentModel)))
           return { text: ["engines (● answers, ○ down or unset; /tts engine <name> switches):", ...rows].join("\n") }
         }
         return { text: await commit($, changeOf("engine", name), applyPins) }
@@ -1048,7 +1056,10 @@ export const register: Register = (on, options) => {
         return { text: ["settings (change them in /config → tts):", ...rows, ...pinned].join("\n") }
       }
       case "": {
-        const marks = await Promise.all([answerMark($, engine), fallback && answerMark($, fallback)])
+        const marks = await Promise.all([
+          answerMark($, engine, voiceOf(engine, currentModel)),
+          fallback && answerMark($, fallback, voiceOf(fallback, currentModel)),
+        ])
         return {
           text: [
             `${isEnabled ? "on" : "off"} (mode: ${config.mode}, summary: ${config.summary ? "on" : "off"})`,
@@ -1117,7 +1128,7 @@ export const register: Register = (on, options) => {
 
   // `/model` switched: what is said before the next response is read in the new model's voice.
   on("classic.PostModelSwitch", async ($, e, next) => {
-    currentModel = e.to_model
+    useModel(e.to_model)
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -1269,7 +1280,7 @@ export const register: Register = (on, options) => {
     const stream = next(e)
     if (e.agentId === undefined) {
       responseCount += 1
-      currentModel = e.model
+      useModel(e.model)
     }
     if (!isEnabled || config.mode !== "stream" || e.agentId !== undefined) return yield* stream
 
@@ -1453,11 +1464,14 @@ async function voiceLabels($: EngineInterface, url: string, parse: (body: string
   }
 }
 
-/** Whether the engine can read now: set up (its synthesis builds) and answering its probe. */
-async function checkEngine($: EngineInterface, engine: LoadedEngine): Promise<"ok" | "down" | "unset"> {
+/**
+ * Whether the engine can read now in `voice` (the model in use's; undefined: its own): set up (its
+ * synthesis builds) and answering its probe.
+ */
+async function checkEngine($: EngineInterface, engine: LoadedEngine, voice: string | undefined): Promise<"ok" | "down" | "unset"> {
   if (engine.probe === undefined) return "unset"
   try {
-    engine.synthesis("", "probe.wav")
+    engine.synthesis("", "probe.wav", voice)
   } catch {
     return "unset"
   }
@@ -1466,14 +1480,14 @@ async function checkEngine($: EngineInterface, engine: LoadedEngine): Promise<"o
 }
 
 /** ● when the engine answers now, ○ when it is down or not set up. */
-async function answerMark($: EngineInterface, engine: LoadedEngine): Promise<string> {
-  return (await checkEngine($, engine)) === "ok" ? "●" : "○"
+async function answerMark($: EngineInterface, engine: LoadedEngine, voice: string | undefined): Promise<string> {
+  return (await checkEngine($, engine, voice)) === "ok" ? "●" : "○"
 }
 
-/** One line of `/tts engine`: whether the engine answers now, where, and its role. */
-async function engineRow($: EngineInterface, name: EngineName, engine: LoadedEngine, config: TtsConfig): Promise<string> {
+/** One line of `/tts engine`: whether the engine answers now in the voice it reads `model` with, where, and its role. */
+async function engineRow($: EngineInterface, name: EngineName, engine: LoadedEngine, config: TtsConfig, model: string | undefined): Promise<string> {
   const role = name === config.engine ? "  ← in use" : name === config.fallback ? "  ← fallback" : ""
-  return `  ${await answerMark($, engine)} ${name.padEnd(9)} ${engine.location}${role}`
+  return `  ${await answerMark($, engine, voiceOf(engine, model))} ${name.padEnd(9)} ${engine.location}${role}`
 }
 
 /** Opens the picker pane on `shown`; false when the surface cannot place it. */

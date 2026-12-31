@@ -1551,3 +1551,20 @@ test("an answer's row reads it again in the voice of the model that wrote it", {
   expect(synthesized(observed)).toEqual(["http://x/synthesis?speaker=8", "http://x/synthesis?speaker=8"])
   await ui.unmount()
 })
+
+test("an engine with a voice for the model in use alone is checked in that voice, and again as the model changes", { options: { engine: "irodori", irodoriUrl: "http://x", irodoriVoice: "", irodoriModelVoices: "opus=a", player: "aplay" } }, async ($, on) => {
+  const observed = host(on)
+  on("session.model", () => ({ value: "claude-opus-5-5" }))
+  respondSilently(on)
+  await $.session.start(start)
+  await settle()
+  expect(observed.statuses.filter(Boolean)).toEqual([])
+  expect((await $.command.run(command(""))).text).toContain("engine: ● irodori")
+  for await (const _ of $.turn.step({ ...step, model: "claude-sonnet-5-6" })) { /* Sonnet has no voice: the engine is unset for it. */ }
+  await settle()
+  expect(observed.statuses.filter(Boolean)).toEqual(["irodori unset"])
+  for await (const _ of $.turn.step({ ...step, model: "claude-opus-5-5" })) { /* Opus again. */ }
+  await settle()
+  expect(observed.statuses.at(-1)).toBeUndefined()
+  expect((await $.command.run(command("engine"))).text).toContain("● irodori")
+})
