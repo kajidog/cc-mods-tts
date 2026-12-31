@@ -19,6 +19,11 @@ export function twoColumns(rows: readonly (readonly [name: string, value: string
   return rows.flatMap(([name, value]) => value.split("\n").map((line, index) => `  ${padCells(index === 0 ? name : "", width)}${line}`))
 }
 
+/** `text`, and beneath it a line for each of what else there is to know or to do. */
+export function noted(text: string, ...notes: readonly string[]): string {
+  return [text, ...notes].join("\n→ ")
+}
+
 /** `text` on one line, cut to `cells`. */
 export function shorten(text: string, cells: number): string {
   const line = text.replace(/\s+/g, " ").trim()

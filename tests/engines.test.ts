@@ -13,7 +13,7 @@ describe("engines", () => {
 
   test("irodori refuses to synthesize without a voice", async () => {
     const engine = ENGINES.irodori.load(options({ irodoriUrl: "http://x/", irodoriVoice: "" }))
-    expect(() => engine.synthesis("a", "/tmp/a.wav")).toThrow("声が決まっていません（/tts voice で選ぶ）")
+    expect(() => engine.synthesis("a", "/tmp/a.wav")).toThrow("声が決まっていません")
   })
 
   test("voicevox queries, then synthesizes with the speed", async () => {
@@ -76,7 +76,7 @@ describe("engines", () => {
 
   test("each engine says what is wrong and what to do while it cannot read", async () => {
     const load = (name: keyof typeof ENGINES) => ENGINES[name].load(options({ voicevoxUrl: "http://x", irodoriUrl: "http://y", command: "say -o {out}" }))
-    expect(load("voicevox").trouble.down).toEqual(["応答しません（http://x）", "起動するか、/config の「VOICEVOX の URL」を直す"])
+    expect(load("voicevox").trouble.down).toEqual(["応答しません（http://x）", "起動するか、/tts config で URL を直す"])
     expect(load("irodori").trouble.unset).toEqual(["声が決まっていません", "/tts voice で選ぶ"])
     expect(load("command").trouble.down[0]).toBe("say が見つかりません")
     expect(load("command").trouble.unset[1]).toContain("「読み上げコマンド」")

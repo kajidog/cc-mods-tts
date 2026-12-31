@@ -2,7 +2,7 @@ import type { PluginOptions } from "claude-code"
 
 import type { PickerOption, Setting } from "../types"
 
-import { padCells } from "./columns"
+import { noted, padCells } from "./columns"
 import type { ReadMode, TtsConfig } from "./config"
 import { type EngineName, ENGINES, type LoadedEngine } from "./engines"
 import { isUnwritable, toModelName } from "./model-voices"
@@ -81,6 +81,8 @@ export function planChange(setting: Setting, value: string, current: Current, na
 export const DEFAULT_VOICE = "off"
 /** The voice read with where a model has none of its own. */
 export const COMMON_VOICE = "共通の声"
+/** Why a name with one of the signs between the voices by model is not taken as a model's. */
+export const UNWRITABLE_MODEL = noted("モデルの名前には = と , を使えません", "opus や sonnet のように、モデルの ID の一部を書く")
 
 /**
  * What saving `value` as the voice of the models `model` names changes: `DEFAULT_VOICE` has them read
@@ -95,7 +97,7 @@ export function planModelVoice(
   const { voices } = engine
   if (voices === undefined) return { error: noVoices(config.engine) }
   const name = toModelName(model)
-  if (isUnwritable(name)) return { error: "モデルの名前には = と , を使えません（opus や sonnet のように、モデルの ID の一部を書きます）" }
+  if (isUnwritable(name)) return { error: UNWRITABLE_MODEL }
   const voice = value.trim()
   if (voice === "" || voice.includes(",")) return { error: "モデルごとの声には、名前に , の入った声を使えません" }
   const previous = voices.byModel[name]
@@ -115,7 +117,7 @@ export function planModelVoice(
 
 /** Why `/tts voice` has nothing to set for an engine without voices. */
 export function noVoices(engine: EngineName): string {
-  return `エンジン ${engine} では声を選べません。声は「${TITLES.command}」（/config）で変えます`
+  return noted(`エンジン ${engine} では声を選べません`, `/tts config の「${TITLES.command}」で変える`)
 }
 
 /** The setting's value now, as its choices spell it. */

@@ -4,6 +4,7 @@ import type { CommandRunResult, EngineInterface, Register, SessionState as Sessi
 import type { AnswerRow, AnswerRows, EngineState, PickerOption, SpeechState, Tts } from "../types"
 
 import { Channel } from "./channel"
+import { noted } from "./columns"
 import { ARGUMENT_HINT, complete, DESCRIPTION, HELP } from "./commands"
 import { type Notices, toConfig } from "./config"
 import { describeRow } from "./config-rows"
@@ -68,7 +69,7 @@ import {
 } from "./player"
 import { SpeechProcess } from "./process"
 import { currentValue } from "./settings"
-import { NO_PLAYER, noted, shortPath, statusText } from "./status"
+import { NO_PLAYER, shortPath, statusText } from "./status"
 import { SUMMARY_PROMPT, SummaryFilter, summaryOf } from "./summary"
 import { capLength, QUOTE_ENDED, QUOTED, SKIPPED_CODE, SKIPPED_TABLE, type Spoken, SpeechSplitter, toSentences } from "./speech-text"
 import { refusalOf } from "./values"
@@ -540,7 +541,7 @@ export const register: Register = (on, options) => {
 
     // No toast: an engine stopped on purpose fails every sentence. The status line says so; `/tts` and the debug log say why.
     const reportError = (error: unknown) => {
-      failure = error instanceof Error ? error.message : String(error)
+      failure = messageOf(error)
       $.ui.log(`tts: ${failure}`, { to: "debug" })
       showStatus()
     }
@@ -561,7 +562,10 @@ export const register: Register = (on, options) => {
       } catch (error) {
         if (isCurrent() && used === engine) noteEngine(error)
         if (!isCurrent() || fallback === undefined || config.fallback === undefined) throw error
-        await synthesize($, process, fallback, speech.text, file, isCurrent, voiceOf(fallback, speech.model))
+        const names = [config.engine, config.fallback]
+        await synthesize($, process, fallback, speech.text, file, isCurrent, voiceOf(fallback, speech.model)).catch((spareError: unknown) => {
+          throw new Error([error, spareError].map((each, index) => `${names[index]}: ${messageOf(each)}`).join("、"))
+        })
         reportFallback(error)
         return true
       }
@@ -1045,7 +1049,7 @@ export const register: Register = (on, options) => {
         return rest[0] === undefined ? offerEngines($, here()) : reply(await save($, here(), action, rest[0]))
       case "pin": {
         if (pinned()?.directory === place.root) {
-          return reply(`このフォルダはもう固定しています（${await engineAndVoice($, here())}）。やめるには /tts unpin`)
+          return reply(noted(`このフォルダはもう固定しています（${await engineAndVoice($, here())}）`, "やめるには /tts unpin"))
         }
         const voice = engine.voices?.current
         const pin: Pin = { engine: config.engine, voices: voice ? { [config.engine]: voice } : {} }
@@ -1053,8 +1057,9 @@ export const register: Register = (on, options) => {
         await $.store.set(PINS_KEY, stored)
         applyPins(stored)
         return reply(noted(
-          `このフォルダを固定しました（${await engineAndVoice($, here())}）`,
-          "ここで変えたエンジンと声は、ほかのフォルダでは使いません。やめるには /tts unpin",
+          `このフォルダに固定しました（${await engineAndVoice($, here())}）`,
+          "/tts engine と /tts voice は、このフォルダだけに効きます",
+          "やめるには /tts unpin",
         ))
       }
       case "unpin": {
@@ -1143,7 +1148,7 @@ export const register: Register = (on, options) => {
     return { suggestions: [...beneath.suggestions, ...suggestions] }
   }).catch(($, e, next) => next(e))
 
-  // The rows of an engine not in use are left out of `/config`, and the ones a pin overrides here say so.
+  // The rows of an engine not in use are left out of `/config`, and the ones a pin overrides here are named as the others'.
   on("config.describe", { key: /^tts\./ }, async ($, e, next) =>
     describeRow(e.key, await next(e), { set: { engine: setEngine, fallback: setFallback }, pin: pinned()?.pin }),
   ).catch(($, e, next) => next(e))
@@ -1380,6 +1385,9 @@ async function prepareDirectory($: EngineInterface, isWindows: boolean): Promise
   return directory
 }
 
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
 
 // What is handed $ is a function declared at the top of this file or of one it imports: the validator follows $ nowhere else.
 
@@ -1404,7 +1412,8 @@ async function runSteps($: EngineInterface, process: SpeechProcess, steps: Step[
     const stdin = typeof step.stdin === "function" ? step.stdin(stdout) : step.stdin
     const ran = await runProcess($, process, step.argv, stdin, SYNTH_TIMEOUT_MS)
     if (ran.code !== 0) {
-      throw new Error(`${step.argv[0]} exited ${ran.code}: ${(ran.stderr || ran.stdout).trim().slice(0, 200)}`)
+      const output = (ran.stderr || ran.stdout).trim().slice(0, 200)
+      throw new Error(`${step.argv[0]} exited ${ran.code}${output === "" ? "" : `: ${output}`}`)
     }
     stdout = ran.stdout
   }

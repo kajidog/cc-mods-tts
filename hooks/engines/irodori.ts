@@ -9,7 +9,7 @@ export const irodori: Engine = {
     const voice = String(options.irodoriVoice)
     const trouble: LoadedEngine["trouble"] = {
       unset: ["声が決まっていません", "/tts voice で選ぶ"],
-      down: [`応答しません（${url}）`, `起動するか、/config の「${TITLES.irodoriUrl}」を直す`],
+      down: [`応答しません（${url}）`, "起動するか、/tts config で URL を直す"],
     }
     return {
       voice: voice || "voice unset: /tts voice",
@@ -32,6 +32,7 @@ export const irodori: Engine = {
       voices: {
         url: `${url}/v1/audio/voices`,
         parse: body => (JSON.parse(body) as { data: { id: string }[] }).data.map(listed => ({ value: listed.id })),
+        title: TITLES.irodoriVoice,
         current: voice,
         nameless: id => id,
         isId: () => true,

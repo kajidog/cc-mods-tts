@@ -28,25 +28,25 @@ const said = (status: Partial<Status> = {}, set: Partial<Record<string, unknown>
   statusText({ ...usual, ...status, config: toConfig({ ...options, ...set } as PluginOptions) })
 
 describe("statusText", () => {
-  test("says how replies are read here and now, then the settings seldom changed", async () => {
+  test("says what reads the replies here and now, then the settings every directory shares", async () => {
     expect(said().split("\n")).toEqual([
       "オン（いまは何も読んでいません）",
       "",
-      "いまここでの読み方（~/app）",
+      "いまの状態（~/app）",
       "  エンジン        ● voicevox（http://v）",
       "  声              ずんだもん ノーマル",
-      "  読むもの        stream: 返答を一文ずつ、流れてくるそばから",
-      "  速さ            1.1 倍",
-      "  音量            1 倍",
       "  再生プレイヤー  ffplay（自動で選んだもの）",
-      "  フォルダの固定  なし（/tts pin で、エンジンと声を固定できます）",
+      "  フォルダの固定  なし（/tts pin で、ここだけのエンジンと声にできます）",
       "",
-      "あまり変えないけれど大事な設定（変えるときは /tts config）",
+      "主な設定（全フォルダ共通。変えるときは /tts config）",
+      "  読むもの                    stream: 返答を一文ずつ、流れてくるそばから",
+      "  速さ                        1.1 倍",
+      "  音量                        1 倍",
       "  予備のエンジン              なし（voicevox が読めない文は飛ばす）",
       "  読む文字数の上限            1回の返答で 600 文字（残りは最後の一文だけ）",
       "  送信したら読み上げを止める  オン",
       "  Esc で読み上げを止める      オフ",
-      "  他のセッションと順番に読む  オン（ツール前の文は 60 秒で諦める）",
+      "  他のセッションと順番に読む  オン（途中経過は 60 秒待ったら飛ばす）",
       "  Claude への指示             なし",
       "",
       "コマンドの一覧は /tts help",
@@ -64,17 +64,20 @@ describe("statusText", () => {
 
   test("an engine that does not read says what to do about it, and what reads meanwhile", async () => {
     const down = said({ engine: checked("voicevox", "down"), fallback: checked("command", "ok") })
-    expect(down).toContain("  エンジン        ○ voicevox: 応答しません（http://v）\n                  → 起動するか、/config の「VOICEVOX の URL」を直す\n                  → それまでは予備の command で読みます")
+    expect(down).toContain("  エンジン        ○ voicevox: 応答しません（http://v）\n                  → 起動するか、/tts config で URL を直す\n                  → それまでは予備の command で読みます")
     expect(down).toContain("● command（voicevox が読めない文を読む）")
     const unset = said({ engine: checked("irodori", "unset"), fallback: checked("command", "down") })
     expect(unset).toContain("○ irodori: 声が決まっていません\n                  → /tts voice で選ぶ\n  声")
-    expect(unset).toContain("○ command: nosuch が見つかりません")
+    expect(unset).toContain("○ command: nosuch が見つかりません\n                              → 入れるか、/tts config でコマンドを直す")
+    // `/tts voice` sets the voice of the engine in use, not the fallback's.
+    expect(said({ fallback: checked("irodori", "unset") })).toContain("○ irodori: 声が決まっていません\n                              → /tts config の「Irodori の声」に書く")
   })
 
-  test("the voice of the model in use comes first, then every model's", async () => {
+  test("the voice of the model in use comes first, then the other models', a line each", async () => {
     const voice = { now: "春日部つむぎ", model: "opus", common: "ずんだもん", byModel: [["opus", "春日部つむぎ"], ["sonnet", "四国めたん"]] } as const
-    expect(said({ voice })).toContain("  声              春日部つむぎ（いまのモデル opus 専用の声）\n                  モデルごと: opus = 春日部つむぎ、sonnet = 四国めたん、ほか = ずんだもん")
-    expect(said({ voice: { ...voice, now: "ずんだもん", model: undefined } })).toContain("ずんだもん（共通の声）")
+    const beneath = "\n                  "
+    expect(said({ voice })).toContain(`  声              春日部つむぎ（いまのモデル opus 専用の声）${beneath}sonnet: 四国めたん${beneath}ほかのモデル: ずんだもん\n  再生プレイヤー`)
+    expect(said({ voice: { ...voice, now: "ずんだもん", model: undefined } })).toContain(`ずんだもん（共通の声）${beneath}opus: 春日部つむぎ${beneath}sonnet: 四国めたん\n  再生プレイヤー`)
     expect(said({ voice: undefined })).not.toContain("  声 ")
   })
 
@@ -82,11 +85,14 @@ describe("statusText", () => {
     expect(said({ pinned: "~/app" })).toContain("あり（エンジンと声はここだけの設定。解除は /tts unpin）")
     expect(said({ directory: "~/app/sub", pinned: "~/app" })).toContain("あり（~/app の固定。解除は /tts unpin）")
     expect(said({ player: undefined })).toContain("再生できるコマンドが見つかりません\n                  → ffplay")
-    expect(said({ failure: "curl exited with 7" })).toContain("直前の失敗      curl exited with 7")
+    expect(said({ failure: "curl exited 22" })).toContain("直前の失敗      curl exited 22")
+    // Where no engine reads, their own lines say why.
+    expect(said({ engine: checked("voicevox", "down"), failure: "curl exited 7" })).not.toContain("直前の失敗")
+    expect(said({ engine: checked("voicevox", "down"), fallback: checked("command", "ok"), failure: "say exited 1" })).toContain("直前の失敗      say exited 1")
     expect(said({ engine: checked("command", "ok") })).toContain("エンジン command では変わりません")
   })
 
-  test("the settings seldom changed say what their values do", async () => {
+  test("the settings say what their values do", async () => {
     const text = said({}, { maxCharsPerTurn: 0, sharePlayback: false, summary: true, modelPrompt: "聞いて分かるように、短い文で、日本語で書いてください。" })
     expect(text).toContain("なし（全部読む）")
     expect(text).toContain("オフ（重なって聞こえることがある）")
@@ -101,6 +107,8 @@ test("an engine's trouble names it, then what to do", async () => {
   expect(troubleOf(checked("irodori", "unset"), undefined)).toEqual(["irodori: 声が決まっていません", "/tts voice で選ぶ"])
   expect(troubleOf(checked("irodori", "unset"), checked("voicevox", "ok")).at(-1)).toBe("それまでは予備の voicevox で読みます")
   expect(checkedLine(checked("voicevox", "ok"))).toBe("● voicevox（http://v）")
+  const say = "say -v Kyoko -f - --file-format=WAVE --data-format=LEI16@22050 -o {out}"
+  expect(checkedLine({ name: "command", engine: ENGINES.command.load({ ...options, command: say } as PluginOptions), check: "ok" })).toBe("● command（say -v Kyoko -f - --file-format=WAVE --dat…）")
 })
 
 test("a directory under the home is shown from there", async () => {

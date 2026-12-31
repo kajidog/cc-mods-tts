@@ -15,7 +15,7 @@ export const TITLES = {
   modelPrompt: "Claude への指示",
   sharePlayback: "他のセッションと順番に読む",
   player: "再生プレイヤー",
-  voicevoxUrl: "VOICEVOX の URL",
-  irodoriUrl: "Irodori の URL",
+  voicevoxSpeaker: "VOICEVOX の声（番号）",
+  irodoriVoice: "Irodori の声",
   command: "読み上げコマンド",
 } as const

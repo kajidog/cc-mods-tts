@@ -54,7 +54,7 @@ test("a model's voice is added, changed and removed in the engine's voices by mo
   expect(planModelVoice("op=us", "2", here)).toHaveProperty("error")
   const command = { engine: "command", command: "say" } as PluginOptions
   expect(planModelVoice("opus", "2", { config: toConfig(command), engine: ENGINES.command.load(command) })).toEqual({
-    error: "エンジン command では声を選べません。声は「読み上げコマンド」（/config）で変えます",
+    error: "エンジン command では声を選べません\n→ /tts config の「読み上げコマンド」で変える",
   })
 })
 

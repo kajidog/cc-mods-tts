@@ -17,9 +17,11 @@ test("the rows of an engine not in use are left out", async () => {
 
 test("a value the pin here overrides is named as the other directories'", async () => {
   const pin = { engine: "irodori", voices: { voicevox: "8" } } as const
-  expect(describeRow("tts.engine", { ...row, label: "エンジン" }, { set, pin }).label).toBe("エンジン（ここ以外）")
-  expect(describeRow("tts.voicevoxSpeaker", row, { set, pin }).label).toBe("VOICEVOX の声（ここ以外）")
+  expect(describeRow("tts.engine", { ...row, label: "エンジン" }, { set, pin }).label).toBe("他フォルダのエンジン")
+  expect(describeRow("tts.voicevoxSpeaker", row, { set, pin }).label).toBe("他フォルダの VOICEVOX の声")
   // No voice of this engine is pinned: the one set is what is read with here.
   expect(describeRow("tts.irodoriVoice", { ...row, label: "Irodori の声" }, { set, pin }).label).toBe("Irodori の声")
   expect(describeRow("tts.speed", { ...row, label: "速さ" }, { set, pin }).label).toBe("速さ")
+  // Nor is anything, where no pin is in effect.
+  expect(describeRow("tts.engine", { ...row, label: "エンジン" }, { set, pin: undefined }).label).toBe("エンジン")
 })

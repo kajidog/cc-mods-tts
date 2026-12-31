@@ -36,7 +36,7 @@
     "engine": {
       "type": "string",
       "title": "エンジン",
-      "description": "音声を作るもの。voicevox: VOICEVOX と互換のエンジン（AivisSpeech、COEIROINK v1）。irodori: Irodori-TTS。command: 好きなコマンド（OS に入っている音声など）。選んだエンジンの設定だけが、この一覧に出ます。/tts engine なら、使えるかどうかを見て選べます。名前に（ここ以外）と付くのは、/tts pin で固定したフォルダにいるときで、そこでは固定したエンジンを使います。",
+      "description": "音声を作るもの。voicevox: VOICEVOX と互換のエンジン（AivisSpeech、COEIROINK v1）。irodori: Irodori-TTS。command: 好きなコマンド（OS に入っている音声など）。選んだエンジンの設定だけが、この一覧に出ます。/tts engine なら、使えるかどうかを見て選べます。/tts pin で固定したフォルダでは、固定したエンジンを使います。",
       "default": "voicevox",
       "options": [
         "voicevox",
@@ -47,13 +47,13 @@
     "voicevoxSpeaker": {
       "type": "number",
       "title": "VOICEVOX の声（番号）",
-      "description": "声のスタイルの番号です（3 は ずんだもん ノーマル）。/tts voice なら名前で選べます。名前に（ここ以外）と付くのは、/tts pin で固定したフォルダにいるときで、そこでは固定した声を使います。",
+      "description": "声のスタイルの番号です（3 は ずんだもん ノーマル）。/tts voice なら名前で選べます。/tts pin で固定したフォルダでは、固定した声を使います。",
       "default": 3
     },
     "irodoriVoice": {
       "type": "string",
       "title": "Irodori の声",
-      "description": "Irodori のサーバーに登録した声の ID です。決めるまでは読めません。/tts voice なら一覧から選べます。名前に（ここ以外）と付くのは、/tts pin で固定したフォルダにいるときで、そこでは固定した声を使います。",
+      "description": "Irodori のサーバーに登録した声の ID です。決めるまでは読めません。/tts voice なら一覧から選べます。/tts pin で固定したフォルダでは、固定した声を使います。",
       "default": ""
     },
     "speed": {
@@ -71,7 +71,7 @@
     "fallback": {
       "type": "string",
       "title": "予備のエンジン",
-      "description": "エンジンが読めなかった文（サーバーが止まっている、声が決まっていないなど）を、代わりに読むもの。none なら、その文は飛ばします。",
+      "description": "エンジンが読めなかった文（サーバーが止まっている、声が決まっていないなど）を、代わりに読むもの。none なら、その文は飛ばします。選んだエンジンの設定も、この一覧に出ます。",
       "default": "none",
       "options": [
         "none",
@@ -119,7 +119,7 @@
     "maxWaitSeconds": {
       "type": "number",
       "title": "順番を待つ上限（秒）",
-      "description": "ほかのセッションが読んでいる間、ツールを呼ぶ前の文を待たせる秒数です。超えたら、その文は読まずに捨てます。通知と回答は、上限なしで待って必ず読みます。0 なら、どれも上限なしで待ちます。",
+      "description": "ほかのセッションが読んでいる間、途中経過（ツールを呼ぶ前の文）を待たせる秒数です。超えたら、その文は読まずに捨てます。通知と回答は、上限なしで待って必ず読みます。0 なら、どれも上限なしで待ちます。",
       "default": 60
     },
     "player": {

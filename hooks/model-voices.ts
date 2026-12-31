@@ -7,8 +7,8 @@ export type ModelVoices = Record<string, string>
 /** The names `/tts voice` offers a voice of their own without being given one: Claude's model families. */
 export const MODEL_FAMILIES = ["fable", "opus", "sonnet", "haiku"] as const
 
-/** A family's name, alone or with what a model's id has around it: `opus`, `opus-5-5`, `claude-opus-5-5[1m]`. */
-const FAMILY_NAME = new RegExp(`^(claude-)?(${MODEL_FAMILIES.join("|")})(-[\\w.[\\]-]+)?$`)
+/** A family's name, alone or with a version: `opus`, `opus-5-5`, `claude-opus-5-5[1m]`. A voice may be called `opus-calm`. */
+const FAMILY_NAME = new RegExp(`^(claude-)?(${MODEL_FAMILIES.join("|")})(-\\d[\\w.[\\]-]*)?$`)
 
 /** Reads `opus=3, sonnet=8` as voices by model; an entry without a name or a voice is dropped. */
 export function parseModelVoices(text: string): ModelVoices {

@@ -8,8 +8,8 @@ export const command: Engine = {
     const template = String(options.command)
     const program = template.split(/\s+/).find(Boolean)
     const trouble: LoadedEngine["trouble"] = {
-      unset: ["コマンドが決まっていません", `/config の「${TITLES.command}」に書く`],
-      down: [`${program} が見つかりません`, `入れるか、/config の「${TITLES.command}」を直す`],
+      unset: ["コマンドが決まっていません", `/tts config の「${TITLES.command}」に書く`],
+      down: [`${program} が見つかりません`, "入れるか、/tts config でコマンドを直す"],
     }
     return {
       voice: template || "(unset)",

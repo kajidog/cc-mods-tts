@@ -1,6 +1,6 @@
 import type { SpeechState } from "../types"
 
-import { shorten, twoColumns } from "./columns"
+import { noted, shorten, twoColumns } from "./columns"
 import type { TtsConfig } from "./config"
 import type { EngineName, LoadedEngine, Trouble } from "./engines"
 import { COMMON_VOICE, MODES, onOff } from "./settings"
@@ -31,27 +31,30 @@ export type Status = {
   voice: VoiceInUse | undefined
   /** The player found or set; undefined where none was found. */
   player: string | undefined
-  /** Why the last sentence was not read, until one is. */
+  /** What the last sentence failed with, until one is read. */
   failure: string | undefined
 }
 
 /**
- * What `/tts` answers: how replies are read here and now, which changes with the directory, the model
- * and what else is running, then the settings seldom changed that explain why a reply is not read as expected.
+ * What `/tts` answers: what reads the replies now, which changes with the directory, the model and what
+ * else is running, then the settings every directory shares: how replies are read, and what may leave
+ * one unread, cut or waiting. The rest are in `/config`.
  */
 export function statusText(status: Status): string {
   const { config, engine, fallback, voice } = status
-  const here: [string, string][] = [
+  // Where no engine can read now, the lines of the engines say why, and what to do.
+  const failure = engine.check === "ok" || fallback?.check === "ok" ? status.failure : undefined
+  const now: [string, string][] = [
     [TITLES.engine, noted(checkedLine(engine), ...fixesOf(engine, fallback))],
-    ...(voice === undefined ? [] : [["声", voiceLine(voice)] as [string, string]]),
-    [TITLES.mode, `${config.mode}: ${MODES[config.mode]}${config.summary && config.mode !== "notify" ? "（長い回答は要約だけ）" : ""}`],
-    [TITLES.speed, engine.engine.isSpeedIgnored ? `エンジン ${engine.name} では変わりません（コマンドの側で変えます）` : `${status.speed} 倍`],
-    [TITLES.volume, `${config.volume} 倍`],
+    ...(voice === undefined ? [] : [["声", voiceLines(voice)] as [string, string]]),
     [TITLES.player, status.player ?? noted(...NO_PLAYER)],
     ["フォルダの固定", pinLine(status)],
-    ...(status.failure === undefined ? [] : [["直前の失敗", shorten(status.failure, 200)] as [string, string]]),
+    ...(failure === undefined ? [] : [["直前の失敗", shorten(failure, 200)] as [string, string]]),
   ]
-  const seldom: [string, string][] = [
+  const shared: [string, string][] = [
+    [TITLES.mode, `${config.mode}: ${MODES[config.mode]}${config.summary && config.mode !== "notify" ? "（長い回答は要約だけ）" : ""}`],
+    [TITLES.speed, engine.engine.isSpeedIgnored ? `エンジン ${engine.name} では変わりません` : `${status.speed} 倍`],
+    [TITLES.volume, `${config.volume} 倍`],
     [TITLES.fallback, fallbackLine(fallback, engine)],
     [TITLES.maxCharsPerTurn, config.maxCharsPerTurn > 0 ? `1回の返答で ${config.maxCharsPerTurn} 文字（残りは最後の一文だけ）` : "なし（全部読む）"],
     [TITLES.interruptOnPrompt, onOff(config.interruptOnPrompt)],
@@ -62,11 +65,11 @@ export function statusText(status: Status): string {
   return [
     headline(status),
     "",
-    `いまここでの読み方（${status.directory}）`,
-    ...twoColumns(here),
+    `いまの状態（${status.directory}）`,
+    ...twoColumns(now),
     "",
-    "あまり変えないけれど大事な設定（変えるときは /tts config）",
-    ...twoColumns(seldom),
+    "主な設定（全フォルダ共通。変えるときは /tts config）",
+    ...twoColumns(shared),
     "",
     "コマンドの一覧は /tts help",
   ].join("\n")
@@ -74,11 +77,6 @@ export function statusText(status: Status): string {
 
 /** What is wrong where nothing on this machine plays a wav, and what to do about it. */
 export const NO_PLAYER: Trouble = ["再生できるコマンドが見つかりません", "ffplay（ffmpeg に付属）などを入れる"]
-
-/** `text`, and beneath it a line for each of what else there is to know or to do. */
-export function noted(text: string, ...notes: readonly string[]): string {
-  return [text, ...notes].join("\n→ ")
-}
 
 /** What keeps `engine` from reading now, what to do about it and what reads meanwhile, a line each; none while it reads. */
 export function troubleOf(engine: Checked, fallback: Checked | undefined): string[] {
@@ -92,9 +90,12 @@ function fixesOf({ engine, check }: Checked, fallback: Checked | undefined): str
   return [engine.trouble[check][1], ...(fallback?.check === "ok" ? [`それまでは予備の ${fallback.name} で読みます`] : [])]
 }
 
+/** What a line of `/tts` has left for where an engine runs, on a terminal of 80 columns: a command can be longer. */
+const LOCATION_CELLS = 43
+
 /** An engine and whether it reads now, for a list of them: ● and where it runs, or ○ and why it does not. */
 export function checkedLine({ name, engine, check }: Checked): string {
-  return check === "ok" ? `● ${name}（${engine.location}）` : `○ ${name}: ${engine.trouble[check][0]}`
+  return check === "ok" ? `● ${name}（${shorten(engine.location, LOCATION_CELLS)}）` : `○ ${name}: ${engine.trouble[check][0]}`
 }
 
 /** `directory` with the home it is under as `~`. */
@@ -119,24 +120,28 @@ function headline({ config, speech, isMuted }: Status): string {
   }
 }
 
-function voiceLine({ now, model, common, byModel }: VoiceInUse): string {
+/** The voice the model in use is read with, then, a line each, the ones the others are. */
+function voiceLines({ now, model, common, byModel }: VoiceInUse): string {
   if (byModel.length === 0) return now
-  const voices = [...byModel, ["ほか", common]].map(([name, voice]) => `${name} = ${voice}`)
-  return `${now}（${model === undefined ? COMMON_VOICE : `いまのモデル ${model} 専用の声`}）\nモデルごと: ${voices.join("、")}`
+  const others = [...byModel.filter(([name]) => name !== model), ...(model === undefined ? [] : [["ほかのモデル", common] as const])]
+  return [`${now}（${model === undefined ? COMMON_VOICE : `いまのモデル ${model} 専用の声`}）`, ...others.map(([name, voice]) => `${name}: ${voice}`)].join("\n")
 }
 
 function pinLine({ directory, pinned }: Status): string {
-  if (pinned === undefined) return "なし（/tts pin で、エンジンと声を固定できます）"
+  if (pinned === undefined) return "なし（/tts pin で、ここだけのエンジンと声にできます）"
   return `あり（${pinned === directory ? "エンジンと声はここだけの設定" : `${pinned} の固定`}。解除は /tts unpin）`
 }
 
 function fallbackLine(fallback: Checked | undefined, engine: Checked): string {
   if (fallback === undefined) return `なし（${engine.name} が読めない文は飛ばす）`
   if (fallback.check === "ok") return `● ${fallback.name}（${engine.name} が読めない文を読む）`
-  return noted(checkedLine(fallback), ...fixesOf(fallback, undefined))
+  const { trouble, voices } = fallback.engine
+  // `/tts voice` offers the voices of the engine in use alone.
+  const fix = fallback.check === "unset" && voices !== undefined ? `/tts config の「${voices.title}」に書く` : trouble[fallback.check][1]
+  return noted(checkedLine(fallback), fix)
 }
 
 function sharingLine({ sharePlayback, maxWaitSeconds }: TtsConfig): string {
   if (!sharePlayback) return "オフ（重なって聞こえることがある）"
-  return maxWaitSeconds > 0 ? `オン（ツール前の文は ${maxWaitSeconds} 秒で諦める）` : "オン"
+  return maxWaitSeconds > 0 ? `オン（途中経過は ${maxWaitSeconds} 秒待ったら飛ばす）` : "オン"
 }

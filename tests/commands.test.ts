@@ -46,7 +46,7 @@ test("the help lists every command within 80 cells, and the hint stays on one li
   for (const name of ["on", "off", "stop", "replay", "voice", "speed", "volume", "mode", "summary", "engine", "pin", "unpin", "test", "config", "help"]) {
     expect(HELP).toContain(`/tts ${name}`)
   }
-  // Drawn five cells in, under the command.
-  for (const line of HELP.split("\n")) expect([line, cellsOf(line) <= 75]).toEqual([line, true])
+  // Drawn five cells in, under the command, after the name of the mod.
+  for (const line of `tts: ${HELP}`.split("\n")) expect([line, cellsOf(line) <= 75]).toEqual([line, true])
   expect(cellsOf(ARGUMENT_HINT) <= 60).toBe(true)
 })

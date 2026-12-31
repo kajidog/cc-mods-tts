@@ -4,13 +4,17 @@ import type { TtsConfig } from "./config"
 import type { EngineName } from "./engines"
 import type { Pin } from "./pins"
 
-/** The rows one engine alone reads, and the one among them its voice is in, as a pin keeps it. */
-const ENGINE_ROWS: Record<string, { engine: EngineName; isVoice?: true }> = {
+/**
+ * The rows that differ by directory: `engine` is the only one to read the row; `elsewhere`, what the
+ * row is called where a pin overrides it, as the value beside it is the other directories'.
+ */
+const ENGINE_ROWS: Record<string, { engine?: EngineName; elsewhere?: string }> = {
+  "tts.engine": { elsewhere: "他フォルダのエンジン" },
   "tts.voicevoxUrl": { engine: "voicevox" },
-  "tts.voicevoxSpeaker": { engine: "voicevox", isVoice: true },
+  "tts.voicevoxSpeaker": { engine: "voicevox", elsewhere: "他フォルダの VOICEVOX の声" },
   "tts.voicevoxModelSpeakers": { engine: "voicevox" },
   "tts.irodoriUrl": { engine: "irodori" },
-  "tts.irodoriVoice": { engine: "irodori", isVoice: true },
+  "tts.irodoriVoice": { engine: "irodori", elsewhere: "他フォルダの Irodori の声" },
   "tts.irodoriModelVoices": { engine: "irodori" },
   "tts.command": { engine: "command" },
 }
@@ -20,12 +24,12 @@ export type RowsView = { set: Pick<TtsConfig, "engine" | "fallback">; pin: Pin |
 
 /**
  * A `/config` row as this directory has it: one of an engine not in use is left out, and one a pin
- * overrides here says in its name that the value beside it is the other directories'. What that means
- * is in the descriptions in plugin.json, which are what an opened row shows, whatever is answered here.
+ * overrides is named as the other directories'. The description in plugin.json says why: an opened row
+ * shows that one, whatever is answered here.
  */
 export function describeRow(key: string, row: ConfigDescribeResult, { set, pin }: RowsView): ConfigDescribeResult {
-  const of = ENGINE_ROWS[key]
-  if (of !== undefined && ![set.engine, set.fallback, pin?.engine].includes(of.engine)) return { ...row, isHidden: true }
-  const isPinned = pin !== undefined && (key === "tts.engine" || (of?.isVoice === true && pin.voices[of.engine] !== undefined))
-  return isPinned ? { ...row, label: `${row.label.replace(/（.*）$/, "")}（ここ以外）` } : row
+  const { engine, elsewhere } = ENGINE_ROWS[key] ?? {}
+  if (engine !== undefined && ![set.engine, set.fallback, pin?.engine].includes(engine)) return { ...row, isHidden: true }
+  const isPinned = pin !== undefined && (engine === undefined || pin.voices[engine] !== undefined)
+  return isPinned && elsewhere !== undefined ? { ...row, label: elsewhere } : row
 }

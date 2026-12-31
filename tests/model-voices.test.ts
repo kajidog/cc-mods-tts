@@ -22,7 +22,7 @@ test("a model reads with the longest name its id contains, whatever the case", a
 test("the first word after /tts voice names a model where one is called so, and else is a voice", async () => {
   const isModel = (word: string) => isModelName(word, { mythos: "1" }, "claude-next-1")
   for (const word of ["opus", "Sonnet", "opus-4-1", "claude-haiku-5-5[1m]", "mythos", "claude-next-1"]) expect([word, isModel(word)]).toEqual([word, true])
-  for (const word of ["3", "ずんだもん", "sample", "opusculum", "next"]) expect([word, isModel(word)]).toEqual([word, false])
+  for (const word of ["3", "ずんだもん", "sample", "opusculum", "opus-calm", "next"]) expect([word, isModel(word)]).toEqual([word, false])
 })
 
 test("the models offered are the families, the ones given a voice, and the one in use where none stands for it", async () => {

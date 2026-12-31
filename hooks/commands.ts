@@ -15,7 +15,7 @@ const COMMANDS: readonly { name: string; takes?: string; help: string }[] = [
   { name: "volume", takes: "[倍率]", help: "音量を変える" },
   { name: "mode", takes: "[名前]", help: "読むものを変える（全部、最後の回答、通知だけ）" },
   { name: "summary", takes: "[on|off]", help: "長い回答は要約だけ読む" },
-  { name: "engine", takes: "[名前]", help: "音声を作るエンジンを変える。使えるかも分かる" },
+  { name: "engine", takes: "[名前]", help: "音声エンジンを変える。どれが使えるかも分かる" },
   { name: "pin", help: "いまのエンジンと声を、このフォルダに固定する" },
   { name: "unpin", help: "固定をやめて、ほかのフォルダと同じ声に戻す" },
   { name: "test", takes: "[文]", help: "試しに読んで、鳴るか確かめる" },
@@ -23,14 +23,14 @@ const COMMANDS: readonly { name: string; takes?: string; help: string }[] = [
   { name: "help", help: "この一覧" },
 ]
 
-export const DESCRIPTION = "返答の読み上げ。引数なしで、いまここでの読み方と大事な設定を表示"
+export const DESCRIPTION = "返答の読み上げ。引数なしで状態と設定を表示"
 /** The hint is cut at the terminal's edge, so it names the most used; the rest are completed as they are typed. */
 export const ARGUMENT_HINT = "[on|off|stop|replay|voice|speed|mode|…|help]"
 
 export const HELP = [
-  "コマンドの一覧（[ ] は省けます。省くと、選ぶ画面を開きます）",
+  "コマンドの一覧（[ ] は省けます。声や速さは、省くと一覧から選べます）",
   ...twoColumns([
-    ["/tts", "いまここでの読み方と、大事な設定"],
+    ["/tts", "いまの状態と、主な設定"],
     ...COMMANDS.map(({ name, takes, help }) => [`/tts ${name}${takes === undefined ? "" : ` ${takes}`}`, help] as const),
   ]),
 ].join("\n")

@@ -3,13 +3,13 @@ import type { CommandRunResult, EngineInterface } from "claude-code"
 
 import type { Picker, PickerOption, Setting } from "../types"
 
-import { cellsOf, padCells, shorten, twoColumns } from "./columns"
+import { cellsOf, noted, padCells, shorten, twoColumns } from "./columns"
 import { type EngineName, ENGINES, type LoadedEngine, type Trouble } from "./engines"
 import { isUnwritable, modelNameOf, modelNames, voiceOfModel } from "./model-voices"
 import { MODELS_ROW, pickerText, pickerView } from "./picker"
 import { type Pins, PINS_KEY, type Place, pinnedOptions, toPins } from "./pins"
-import { type Change, choicesOf, COMMON_VOICE, type Current, currentValue, DEFAULT_VOICE, noVoices, planChange, planModelVoice } from "./settings"
-import { type Checked, checkedLine, type EngineCheck, NO_PLAYER, noted, troubleOf, type VoiceInUse } from "./status"
+import { type Change, choicesOf, COMMON_VOICE, type Current, currentValue, DEFAULT_VOICE, noVoices, planChange, planModelVoice, UNWRITABLE_MODEL } from "./settings"
+import { type Checked, checkedLine, type EngineCheck, NO_PLAYER, troubleOf, type VoiceInUse } from "./status"
 import { TITLES } from "./titles"
 import { findVoices } from "./voices"
 
@@ -54,8 +54,8 @@ async function ownRows($: EngineInterface) {
 async function lockedOut($: EngineInterface, instead?: string): Promise<string | undefined> {
   if ((await ownRows($)).length > 0) return undefined
   return noted(
-    "このセッションからは設定を変えられません（変えられるのは、ターミナルの Claude Code だけです）",
-    "ターミナルで同じコマンドを打つと、ここにもすぐ効きます",
+    "このセッションからは、全フォルダ共通の設定を変えられません",
+    "ターミナルの Claude Code で同じコマンドを打つと、ここにもすぐ効きます",
     ...(instead === undefined ? [] : [instead]),
   )
 }
@@ -63,7 +63,7 @@ async function lockedOut($: EngineInterface, instead?: string): Promise<string |
 /** Why `setting`, or `model`'s voice, cannot be changed from this session; undefined where it can, as a pin's engine and voice always can. */
 async function lockedOn($: EngineInterface, { pinned }: Here, setting: Setting, model?: string): Promise<string | undefined> {
   if (model !== undefined || (setting !== "engine" && setting !== "voice")) return lockedOut($)
-  return pinned === undefined ? lockedOut($, "/tts pin でこのフォルダに固定すれば、エンジンと声はここからも変えられます") : undefined
+  return pinned === undefined ? lockedOut($, "エンジンと声は、/tts pin でこのフォルダに固定すれば、ここで変えられます") : undefined
 }
 
 /** Where the session runs, its repository asked for only once it moved from `last`, and the pins stored. */
@@ -207,7 +207,7 @@ export async function offerVoices($: EngineInterface, here: Here, model?: string
   const { config, engine, pinned } = here
   const { voices } = engine
   if (voices === undefined) return reply(noVoices(config.engine))
-  if (model !== undefined && isUnwritable(model)) return reply("モデルの名前には = と , を使えません")
+  if (model !== undefined && isUnwritable(model)) return reply(UNWRITABLE_MODEL)
   const locked = await lockedOn($, here, "voice", model)
   if (locked !== undefined) return reply(locked)
   const listed = await listVoices($, here)
@@ -263,10 +263,11 @@ export async function setVoice($: EngineInterface, here: Here, text: string, mod
     return reply(voices.isId(text) ? noted(await save($, here, "voice", text, model, nameOf), "この声があるかは確かめていません", ...trouble) : noted(...trouble))
   }
   const found = findVoices(listed.voices, text)
-  if (found.length === 0) return reply(`${config.engine} に「${text}」という声はありません。/tts voice で一覧から選べます`)
+  const command = model === undefined ? "/tts voice" : `/tts voice ${model}`
+  if (found.length === 0) return reply(noted(`${config.engine} に「${text}」という声はありません`, `${command} で一覧から選ぶ`))
   if (found.length === 1) return reply(await save($, here, "voice", found[0]!.value, model, nameOf))
   const value = (model === undefined ? undefined : voices.byModel[model]) ?? voices.current
-  return offer($, { action: "voice", model, title: `「${text}」に合う声`, usage: `/tts voice ${model === undefined ? "" : `${model} `}<番号>`, options: found, value })
+  return offer($, { action: "voice", model, title: `「${text}」に合う声`, usage: `${command} <番号>`, options: found, value })
 }
 
 /** Saves `value` for `setting`, or as `model`'s voice, and answers what that changes, or why it does not. */

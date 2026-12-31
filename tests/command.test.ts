@@ -98,17 +98,16 @@ for (const [count, surface] of [[64, "terminal"], [65, "terminal"], [127, "termi
 }
 
 describe("/tts", () => {
-  test("says how replies are read here, by the names of the voices, for the person alone", { options: byModel }, async ($, on) => {
+  test("says what reads the replies here now, by the names of the voices, for the person alone", { options: byModel }, async ($, on) => {
     host(on)
     listVoices(on, FEW)
     on("session.model", () => ({ value: "claude-opus-5-5" }))
     await $.session.start(start)
     const answer = await $.command.run(command(""))
     expect(answer.isTextDisplayOnly).toBe(true)
-    expect(answer.text).toContain("いまここでの読み方（/review）")
+    expect(answer.text).toContain("いまの状態（/review）")
     expect(answer.text).toContain("● voicevox（http://x）")
-    expect(answer.text).toContain("春日部つむぎ ノーマル（いまのモデル opus 専用の声）")
-    expect(answer.text).toContain("モデルごと: opus = 春日部つむぎ ノーマル、opus-4-1 = 9 番、ほか = ずんだもん ノーマル")
+    expect(answer.text).toMatch(/春日部つむぎ ノーマル（いまのモデル opus 専用の声）\n +opus-4-1: 9 番\n +ほかのモデル: ずんだもん ノーマル\n/)
     expect(answer.text).toContain("フォルダの固定  なし")
   })
 
@@ -118,11 +117,20 @@ describe("/tts", () => {
     await $.session.start(start)
     await $.command.run(command("test 一文目。"))
     await observed.idle()
-    expect(await say($, "")).toContain("直前の失敗      synth exited 3")
+    expect(await say($, "")).toContain("直前の失敗      synth exited 3\n")
     observed.engine.synthesisExit = 0
     await $.command.run(command("test 二文目。"))
     await observed.idle()
     expect(await say($, "")).not.toContain("直前の失敗")
+  })
+
+  test("says what each engine failed with where the fallback did not read the sentence either", { options: { ...voicevox, engine: "command", command: "synth {out}", fallback: "irodori", irodoriUrl: "http://y", irodoriVoice: "" } }, async ($, on) => {
+    const observed = host(on)
+    observed.engine.synthesisExit = 3
+    await $.session.start(start)
+    await $.command.run(command("test 一文目。"))
+    await observed.idle()
+    expect(await say($, "")).toContain("直前の失敗      command: synth exited 3、irodori: 声が決まっていません\n")
   })
 
   test("an unknown command answers the list of them", { options: voicevox }, async ($, on) => {
@@ -151,7 +159,8 @@ describe("/tts voice", () => {
     const saved = savedSettings(on)
     const opened = panes(on)
     await $.session.start(start)
-    expect(await say($, "voice だれか")).toBe("voicevox に「だれか」という声はありません。/tts voice で一覧から選べます")
+    expect(await say($, "voice だれか")).toBe("voicevox に「だれか」という声はありません\n→ /tts voice で一覧から選ぶ")
+    expect(await say($, "voice opus だれか")).toContain("→ /tts voice opus で一覧から選ぶ")
     expect(await say($, "voice 999")).toContain("「999」という声はありません")
     expect(saved).toEqual([])
     expect(await say($, "voice ずんだもん")).toBeUndefined()
@@ -169,7 +178,7 @@ describe("/tts voice", () => {
     })
     const saved = savedSettings(on)
     await $.session.start(start)
-    const trouble = "voicevox: 応答しません（http://x）\n→ 起動するか、/config の「VOICEVOX の URL」を直す"
+    const trouble = "voicevox: 応答しません（http://x）\n→ 起動するか、/tts config で URL を直す"
     expect(await say($, "voice ずんだもん")).toBe(trouble)
     expect(await say($, "voice")).toBe(trouble)
     expect(await say($, "voice 8")).toBe(`声: 3 番 → 8 番\n→ この声があるかは確かめていません\n→ ${trouble}`)
@@ -296,7 +305,7 @@ describe("the other settings", () => {
     const saved = savedSettings(on)
     await $.session.start(start)
     expect(await say($, "speed 1.5")).toBe("速さ: 1.2 → 1.5\n→ いまのエンジン command では効きません")
-    expect(await say($, "voice 3")).toBe("エンジン command では声を選べません。声は「読み上げコマンド」（/config）で変えます")
+    expect(await say($, "voice 3")).toBe("エンジン command では声を選べません\n→ /tts config の「読み上げコマンド」で変える")
     expect(saved).toEqual([{ "tts.speed": 1.5 }])
   })
 
@@ -347,7 +356,7 @@ describe("pins", () => {
     const saved = savedSettings(on)
     await $.session.start(start)
     expect(await say($, "unpin")).toBe("このフォルダは固定していません（/tts pin で固定します）")
-    expect(await say($, "pin")).toContain("このフォルダを固定しました（voicevox・ずんだもん ノーマル）")
+    expect(await say($, "pin")).toBe("このフォルダに固定しました（voicevox・ずんだもん ノーマル）\n→ /tts engine と /tts voice は、このフォルダだけに効きます\n→ やめるには /tts unpin")
     expect(observed.stored.get("pins")).toEqual({ "/review": { engine: "voicevox", voices: { voicevox: "3" } } })
     expect(await say($, "pin")).toContain("もう固定しています")
     expect(await say($, "voice つむぎ")).toBe("声（このフォルダだけ）: ずんだもん ノーマル → 春日部つむぎ ノーマル")
@@ -443,7 +452,7 @@ describe("/config", () => {
     on("config.describe", (_, e) => ({ label: e.label, description: e.description, isHidden: e.isHidden }))
     await $.session.start(start)
     const described = (key: string, label: string) => $.config.describe({ key, label, isHidden: false, provider: { plugin: "tts", tier: "user" } })
-    expect(await described("tts.voicevoxSpeaker", "VOICEVOX の声（番号）")).toMatchObject({ label: "VOICEVOX の声（ここ以外）", isHidden: false })
+    expect(await described("tts.voicevoxSpeaker", "VOICEVOX の声（番号）")).toMatchObject({ label: "他フォルダの VOICEVOX の声", isHidden: false })
     expect(await described("tts.irodoriVoice", "Irodori の声")).toMatchObject({ isHidden: true })
     expect(await described("tts.speed", "速さ")).toMatchObject({ label: "速さ", isHidden: false })
   })
@@ -451,7 +460,7 @@ describe("/config", () => {
 
 // What an app or `claude -p` runs has no `/config` rows for a mod's settings, and `$.config.set` rejects a key without one.
 describe("in a session without the settings' rows", () => {
-  const locked = "このセッションからは設定を変えられません（変えられるのは、ターミナルの Claude Code だけです）\n→ ターミナルで同じコマンドを打つと、ここにもすぐ効きます"
+  const locked = "このセッションからは、全フォルダ共通の設定を変えられません\n→ ターミナルの Claude Code で同じコマンドを打つと、ここにもすぐ効きます"
 
   test("a command that would change a setting says where it can be, and offers nothing to pick", { options: voicevox }, async ($, on) => {
     const observed = host(on)
@@ -463,7 +472,7 @@ describe("in a session without the settings' rows", () => {
     for (const args of ["on", "speed", "speed 2", "mode final", "summary", "volume 1", "voice opus", "voice opus 3", "model", "config"]) expect(await say($, args)).toBe(locked)
     expect(await say($, "off")).toBe(`${locked}\n→ いまの読み上げを止めるだけなら /tts stop`)
     for (const args of ["engine", "engine irodori", "voice", "voice 1"]) {
-      expect(await say($, args)).toBe(`${locked}\n→ /tts pin でこのフォルダに固定すれば、エンジンと声はここからも変えられます`)
+      expect(await say($, args)).toBe(`${locked}\n→ エンジンと声は、/tts pin でこのフォルダに固定すれば、ここで変えられます`)
     }
     expect([saved, opened]).toEqual([[], []])
   })

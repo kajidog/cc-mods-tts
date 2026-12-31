@@ -27,8 +27,8 @@ export type Trouble = readonly [what: string, fix: string]
 
 /** Thrown by a synthesis whose engine misses a setting it needs. */
 export class NotSetUp extends Error {
-  constructor([what, fix]: Trouble) {
-    super(`${what}（${fix}）`)
+  constructor([what]: Trouble) {
+    super(what)
   }
 }
 
@@ -63,6 +63,8 @@ export type LoadedEngine = {
     url: string
     /** The voices in the listing's body. */
     parse: (body: string) => PickerOption[]
+    /** What `/config` calls the setting the voice in use is kept in. */
+    title: string
     /** The `value` of the voice in use; empty while none is chosen. */
     current: string
     /** How a voice is called where its listing, which has its name, cannot be fetched. */

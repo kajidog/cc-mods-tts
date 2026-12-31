@@ -17,7 +17,7 @@ export const voicevox: Engine = {
       location: url,
       trouble: {
         unset: ["声が決まっていません", "/tts voice で選ぶ"],
-        down: [`応答しません（${url}）`, `起動するか、/config の「${TITLES.voicevoxUrl}」を直す`],
+        down: [`応答しません（${url}）`, "起動するか、/tts config で URL を直す"],
       },
       probe: curlProbe(`${url}/version`),
       synthesis: (text, out, voice) => {
@@ -38,6 +38,7 @@ export const voicevox: Engine = {
           (JSON.parse(body) as { name: string; styles: { id: number; name: string }[] }[]).flatMap(listed =>
             listed.styles.map(style => ({ value: String(style.id), label: `${listed.name} ${style.name}`, group: listed.name })),
           ),
+        title: TITLES.voicevoxSpeaker,
         current: String(speaker),
         nameless: id => `${id} 番`,
         isId: text => /^\d+$/.test(text),
