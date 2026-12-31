@@ -1507,7 +1507,7 @@ test("/tts model sets, lists and removes a model's voice", { options: byModel },
     "  3: ずんだもん ノーマル",
     "  8: 春日部つむぎ ノーマル",
   ].join("\n"))
-  expect((await $.command.run(command(""))).text).toContain("モデルごとの声: opus=8, opus-5-6=9（今の claude-opus-5-5 は 8）")
+  expect((await $.command.run(command(""))).text).toContain("モデルごとの声    opus=8, opus-5-6=9（今のモデルは 8）  /tts model")
 })
 
 test("the model picker opens the picked model's voices, and a pick there saves that model's voice", { options: byModel }, async ($, on) => {
@@ -1574,7 +1574,7 @@ test("an engine with a voice for the model in use alone is checked in that voice
   await $.session.start(start)
   await settle()
   expect(observed.statuses.filter(Boolean)).toEqual([])
-  expect((await $.command.run(command(""))).text).toContain("エンジン: ● irodori\n声: 未設定（今のモデルは a）")
+  expect((await $.command.run(command(""))).text).toContain("エンジン          ● irodori                 /tts engine\n声                未設定（今のモデルは a）  /tts voice")
   for await (const _ of $.turn.step({ ...step, model: "claude-sonnet-5-6" })) { /* Sonnet has no voice: the engine is unset for it. */ }
   await settle()
   expect(observed.statuses.filter(Boolean)).toEqual(["irodori 未設定"])
@@ -1618,11 +1618,11 @@ test("/tts alone says whether it reads, what this directory keeps, and whether e
   await $.session.start(start)
   const text = (await $.command.run(command(""))).text ?? ""
   expect(text).toBe([
-    "読み上げ: オン（stream）",
-    "このディレクトリ: 固定なし（/tts pin で固定）",
-    "エンジン: ● voicevox",
-    "声: ずんだもん ノーマル（3）",
-    "予備: ○ irodori  応答なし（http://y）",
+    "読み上げ          オン（stream）            /tts off",
+    "このディレクトリ  全体と同じエンジンと声    /tts pin",
+    "エンジン          ● voicevox                /tts engine",
+    "声                ずんだもん ノーマル（3）  /tts voice",
+    "読めないとき      ○ irodori  応答なし（y）",
   ].join("\n"))
 })
 
@@ -1732,7 +1732,7 @@ test("/tts engine opens a picker of the engines, each checked, and a pick switch
   const offered = (await pane.find({ type: "Select" }))?.props.options as { value: string; label: string }[]
   expect(offered).toEqual([
     { value: "voicevox", label: "● voicevox  ずんだもん ノーマル（3）  ← 使用中" },
-    { value: "irodori", label: "○ irodori  声が未設定（/tts voice）" },
+    { value: "irodori", label: "○ irodori  声が未設定" },
     { value: "command", label: "○ command  コマンドが未設定（/config の「TTS: コマンド」）" },
   ])
   await pane.select({ key: "engine-0", value: "command" })

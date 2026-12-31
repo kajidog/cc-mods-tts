@@ -1114,7 +1114,7 @@ export const register: Register = (on, options) => {
             engineFacts($, name, loaded, currentModel, loaded === engine ? listVoices($, voiceCache, engine) : fetchVoices($, loaded)),
           ),
         )
-        const role = (each: EngineName) => (each === config.engine ? "  ← 使用中" : each === config.fallback ? "  ← 予備" : "")
+        const role = (each: EngineName) => (each === config.engine ? "  ← 使用中" : each === config.fallback ? "  ← 読めないとき" : "")
         const options = engines.map(facts => ({ value: facts.name, label: `${engineLine(facts)}${role(facts.name)}` }))
         if (await openPicker($, { action: "engine", title: "エンジン（● 応答あり、○ 応答なしか未設定）", options, value: config.engine })) {
           return { text: pickHint("エンジン") }
@@ -1630,7 +1630,7 @@ function modelVoicesText(engine: LoadedEngine, model: string | undefined): strin
   const byModel = engine.voices?.byModel ?? {}
   if (Object.keys(byModel).length === 0) return undefined
   const now = voiceOf(engine, model)
-  return `${formatModelVoices(byModel)}（今の ${model ?? "モデル（不明）"} は ${now ?? "既定の声"}）`
+  return `${formatModelVoices(byModel)}（今のモデルは ${model === undefined ? "不明" : (now ?? "既定の声")}）`
 }
 
 /** This mod's `/config` rows, labelled as the menu draws them; undefined where Claude Code cannot list them. */
