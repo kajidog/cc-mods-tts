@@ -68,6 +68,8 @@ describe("reading a text", () => {
   test("a word in katakana matches its half-width forms, the voiced marks apart, in the file and in the text", async () => {
     expect(say("ガイドを読む。ｶﾞｲﾄﾞを読む。", [entry("ｶﾞｲﾄﾞ", "ガイドブック")])).toBe("ガイドブックを読む。ガイドブックを読む。")
     expect(say("ﾊﾟｰﾂとパーツ", [entry("パーツ", "部品")])).toBe("部品と部品")
+    // The kana a voiced mark follows is the voiced one, which an unvoiced word leaves whole.
+    expect(say("ﾒｶﾞｻｲｽﾞとﾒｶとﾊﾟｽﾀ", [entry("メカ", "メカニズム"), entry("ハ", "は")])).toBe("ﾒｶﾞｻｲｽﾞとメカニズムとﾊﾟｽﾀ")
     expect(read([entry("ｶﾞｲﾄﾞ", "ガイドブック")]).find("ｶﾞｲﾄﾞ")?.reading).toBe("ガイドブック")
   })
 

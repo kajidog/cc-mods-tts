@@ -124,7 +124,10 @@ function charPattern(char: string, caseless: boolean): string {
   const code = char.codePointAt(0)!
   if (code < 0x21 || code > 0x7e) {
     const halves = HALF_WIDTH_KANA.get(char) ?? []
-    return halves.length === 0 ? literal(char) : `(?:${[char, ...halves].map(literal).join("|")})`
+    if (halves.length === 0) return literal(char)
+    // A half-width kana with a voiced mark after it is another one: the ｶ of ｶﾞ is no カ.
+    const forms = halves.map(half => (half.length === 1 ? `${literal(half)}(?![\uff9e\uff9f])` : literal(half)))
+    return `(?:${[literal(char), ...forms].join("|")})`
   }
   const forms = caseless && /[a-z]/.test(char) ? [char, char.toUpperCase()] : [char]
   // U+FF01 to U+FF5E are the full-width forms of `!` to `~`.
