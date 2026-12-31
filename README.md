@@ -153,7 +153,7 @@ B の場合は `--plugin-dir` を付けずに起動するか、`CLAUDE_CODE_PLUG
 ❯ /tts
   ⎿  tts: オン（いまは何も読んでいません）
 
-     いまの状態（~/my-app）
+     ~/my-app での読み上げ
        エンジン        ● voicevox（http://localhost:50021）
        声              春日部つむぎ ノーマル（いまのモデル opus 専用の声）
                        ほかのモデル: ずんだもん ノーマル

@@ -65,7 +65,7 @@ export function statusText(status: Status): string {
   return [
     headline(status),
     "",
-    `いまの状態（${status.directory}）`,
+    `${status.directory} での読み上げ`,
     ...twoColumns(now),
     "",
     "主な設定（全フォルダ共通。変えるときは /tts config）",

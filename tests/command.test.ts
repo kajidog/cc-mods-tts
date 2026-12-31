@@ -105,7 +105,7 @@ describe("/tts", () => {
     await $.session.start(start)
     const answer = await $.command.run(command(""))
     expect(answer.isTextDisplayOnly).toBe(true)
-    expect(answer.text).toContain("いまの状態（/review）")
+    expect(answer.text).toContain("\n/review での読み上げ\n")
     expect(answer.text).toContain("● voicevox（http://x）")
     expect(answer.text).toMatch(/春日部つむぎ ノーマル（いまのモデル opus 専用の声）\n +opus-4-1: 9 番\n +ほかのモデル: ずんだもん ノーマル\n/)
     expect(answer.text).toContain("フォルダの固定  なし")

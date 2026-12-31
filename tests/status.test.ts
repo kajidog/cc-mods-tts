@@ -32,7 +32,7 @@ describe("statusText", () => {
     expect(said().split("\n")).toEqual([
       "オン（いまは何も読んでいません）",
       "",
-      "いまの状態（~/app）",
+      "~/app での読み上げ",
       "  エンジン        ● voicevox（http://v）",
       "  声              ずんだもん ノーマル",
       "  再生プレイヤー  ffplay（自動で選んだもの）",
