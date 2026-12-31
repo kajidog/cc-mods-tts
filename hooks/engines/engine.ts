@@ -22,17 +22,33 @@ export type Engine = {
   load: (options: PluginOptions, isWindows?: boolean) => LoadedEngine
 }
 
+/** What keeps an engine from reading, and what to do about it: a line each, read after the engine's name and an arrow. */
+export type Trouble = readonly [what: string, fix: string]
+
+/** Thrown by a synthesis whose engine misses a setting it needs. */
+export class NotSetUp extends Error {
+  constructor([what, fix]: Trouble) {
+    super(`${what}（${fix}）`)
+  }
+}
+
 export type LoadedEngine = {
-  /** The voice in use, as `/tts` shows it. */
+  /** The voice in use, as published for other mods to show (`EngineState`). */
   voice: string
-  /** Where it runs (a URL, a command), as `/tts engine` shows it. */
+  /** Where it runs (a URL, a command), as `/tts` shows it. */
   location: string
+  /** Its trouble while a setting it needs is missing (`unset`), and while it does not answer (`down`). */
+  trouble: { unset: Trouble; down: Trouble }
+  /** Set where the `speed` setting changes nothing. */
+  isSpeedIgnored?: true
+  /** What to know before hearing it for the first time, as `/tts test` says it. */
+  note?: string
   /** A command that exits 0 when the engine answers; absent while it is not set up. */
   probe?: string[]
   /**
    * The commands that write `text`, spoken, to the wav file `out`. Audio is
    * binary and the plugin environment reads text only, so requests go through
-   * curl. Throws when a setting it needs is unset. `voice`, a `/tts voice` id,
+   * curl. Throws `NotSetUp` when a setting it needs is unset. `voice`, a `/tts voice` id,
    * reads it in that voice in place of the one set (a model's, `voices.byModel`).
    */
   synthesis: (text: string, out: string, voice?: string) => Step[]
@@ -47,8 +63,12 @@ export type LoadedEngine = {
     url: string
     /** The voices in the listing's body. */
     parse: (body: string) => PickerOption[]
-    /** The `value` of the voice in use. */
+    /** The `value` of the voice in use; empty while none is chosen. */
     current: string
+    /** How a voice is called where its listing, which has its name, cannot be fetched. */
+    nameless: (id: string) => string
+    /** Whether `text` could be a voice's id, taken as one where the listing cannot say. */
+    isId: (text: string) => boolean
     /** The `/config` key and value that select voice `id`. */
     select: (id: string) => { key: string; value: string | number }
     /** The voice each model is read with, from the engine's own per-model setting. */

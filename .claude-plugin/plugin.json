@@ -12,14 +12,14 @@
   "userConfig": {
     "enabled": {
       "type": "boolean",
-      "title": "TTS: Enabled",
-      "description": "Read replies aloud. /tts on and /tts off set this.",
+      "title": "返答を読み上げる",
+      "description": "オフにすると何も読みません。/tts on と /tts off でも切り替えられます。",
       "default": true
     },
     "mode": {
       "type": "string",
-      "title": "TTS: Read mode",
-      "description": "stream: every sentence as the reply streams. final: only the turn's final answer, once it ends. notify: only short notices (done, error, a question or plan waiting for you).",
+      "title": "読むもの",
+      "description": "stream: 返答を一文ずつ、流れてくるそばから。final: ターンが終わってから、最後の回答だけ。notify: 完了・エラー・確認待ちなどの短い通知だけ。/tts mode でも変えられます。",
       "default": "stream",
       "options": [
         "stream",
@@ -27,10 +27,16 @@
         "notify"
       ]
     },
+    "summary": {
+      "type": "boolean",
+      "title": "長い回答は要約だけ読む",
+      "description": "長い回答の1行目に要約（**要約**: …）を書くよう Claude に頼み、要約があればその行だけ読みます（stream と final）。/tts replay なら全文を読みます。/tts summary でも切り替えられます。",
+      "default": false
+    },
     "engine": {
       "type": "string",
-      "title": "TTS: Engine",
-      "description": "voicevox: VOICEVOX or a compatible engine (AivisSpeech, COEIROINK v1). irodori: Irodori-TTS (/v1/audio/speech). command: the command below.",
+      "title": "エンジン",
+      "description": "音声を作るもの。voicevox: VOICEVOX と互換のエンジン（AivisSpeech、COEIROINK v1）。irodori: Irodori-TTS。command: 好きなコマンド（OS に入っている音声など）。選んだエンジンの設定だけが、この一覧に出ます。/tts engine なら、使えるかどうかを見て選べます。名前に（ここ以外）と付くのは、/tts pin で固定したフォルダにいるときで、そこでは固定したエンジンを使います。",
       "default": "voicevox",
       "options": [
         "voicevox",
@@ -38,10 +44,34 @@
         "command"
       ]
     },
+    "voicevoxSpeaker": {
+      "type": "number",
+      "title": "VOICEVOX の声（番号）",
+      "description": "声のスタイルの番号です（3 は ずんだもん ノーマル）。/tts voice なら名前で選べます。名前に（ここ以外）と付くのは、/tts pin で固定したフォルダにいるときで、そこでは固定した声を使います。",
+      "default": 3
+    },
+    "irodoriVoice": {
+      "type": "string",
+      "title": "Irodori の声",
+      "description": "Irodori のサーバーに登録した声の ID です。決めるまでは読めません。/tts voice なら一覧から選べます。名前に（ここ以外）と付くのは、/tts pin で固定したフォルダにいるときで、そこでは固定した声を使います。",
+      "default": ""
+    },
+    "speed": {
+      "type": "number",
+      "title": "速さ",
+      "description": "1 が等倍で、0 より大きく 4 まで（Irodori は 0.25 から）。エンジンが command のときは効きません。/tts speed でも変えられます。",
+      "default": 1.1
+    },
+    "volume": {
+      "type": "number",
+      "title": "音量",
+      "description": "1 が等倍で、0 より大きく 4 まで。再生するときに変えるので、どのエンジンでも効きます。再生プレイヤーが aplay か powershell のときは ffmpeg が要ります。/tts volume でも変えられます。",
+      "default": 1
+    },
     "fallback": {
       "type": "string",
-      "title": "TTS: Fallback engine",
-      "description": "Tried for a sentence the engine above fails (its server down, a setting unset). none: report the error and skip the sentence.",
+      "title": "予備のエンジン",
+      "description": "エンジンが読めなかった文（サーバーが止まっている、声が決まっていないなど）を、代わりに読むもの。none なら、その文は飛ばします。",
       "default": "none",
       "options": [
         "none",
@@ -50,22 +80,52 @@
         "command"
       ]
     },
-    "speed": {
+    "maxCharsPerTurn": {
       "type": "number",
-      "title": "TTS: Speed",
-      "description": "Speech speed multiplier (Irodori: 0.25–4, VOICEVOX: speedScale). The mod does not enforce Irodori's lower limit; its server may reject values outside that range. engine=command ignores it.",
-      "default": 1.1
+      "title": "読む文字数の上限",
+      "description": "1回の返答で読む文字数です。超えたら「途中を省略します。」と言って残りを飛ばし、最後の一文だけ読みます。ツールを呼ぶ前の文と、そのあとの回答は別に数えます。0 なら全部読みます。",
+      "default": 600
     },
-    "volume": {
+    "interruptOnPrompt": {
+      "type": "boolean",
+      "title": "送信したら読み上げを止める",
+      "description": "新しいプロンプトを送ったら、読んでいる途中でも止めます。",
+      "default": true
+    },
+    "stopOnEscape": {
+      "type": "boolean",
+      "title": "Esc で読み上げを止める",
+      "description": "Claude が何もしていないときに、プロンプトで Esc を押すと止めます。Claude が動いている間の Esc は、これまで通り Claude を止めます（読み上げも止まります）。",
+      "default": true
+    },
+    "replayButton": {
+      "type": "boolean",
+      "title": "回答の下に読み上げボタン",
+      "description": "回答の下に、その回答を最初から全文読み直すボタンを置きます。読んでいる間は、止めるボタンになります。",
+      "default": true
+    },
+    "modelPrompt": {
+      "type": "string",
+      "title": "Claude への指示",
+      "description": "読み上げている間（stream と final）、Claude のシステムプロンプトに足す文です。聞いて分かりやすい返答を書いてもらうためのものです。空にすると何も足しません。",
+      "default": "応答は音声で読み上げられています。説明やツール呼び出しの合間の進捗報告は原則として日本語で書いてください。ただし、コード・識別子・引用はそのまま保持し、ユーザーが指定した言語を優先してください。"
+    },
+    "sharePlayback": {
+      "type": "boolean",
+      "title": "他のセッションと順番に読む",
+      "description": "同じマシンの Claude Code がいくつも読み上げるとき、重ならないよう1つずつ読みます。通知と回答が先です。オフにすると待たずに読むので、重なって聞こえることがあります。",
+      "default": true
+    },
+    "maxWaitSeconds": {
       "type": "number",
-      "title": "TTS: Volume",
-      "description": "Playback volume multiplier for every engine (1: as synthesized, 0.5: half, 2: double). Applied by the player; aplay and powershell need ffmpeg for it.",
-      "default": 1
+      "title": "順番を待つ上限（秒）",
+      "description": "ほかのセッションが読んでいる間、ツールを呼ぶ前の文を待たせる秒数です。超えたら、その文は読まずに捨てます。通知と回答は、上限なしで待って必ず読みます。0 なら、どれも上限なしで待ちます。",
+      "default": 60
     },
     "player": {
       "type": "string",
-      "title": "TTS: Player",
-      "description": "How a wav is played. auto: ffplay then powershell.exe on native Windows; ffplay, paplay, aplay, afplay, powershell.exe elsewhere. claude: Claude Code plays it itself; a Linux or Windows terminal has nothing to play it with, and hears nothing.",
+      "title": "再生プレイヤー",
+      "description": "音声を再生するコマンドです。auto は最初に見つかったものを使います（Windows では ffplay、powershell.exe。ほかでは ffplay、paplay、aplay、afplay、powershell.exe の順）。claude は Claude Code に再生させます（Linux と Windows のターミナルでは鳴りません）。",
       "default": "auto",
       "options": [
         "auto",
@@ -77,190 +137,130 @@
         "claude"
       ]
     },
-    "maxCharsPerTurn": {
-      "type": "number",
-      "title": "TTS: Max characters per response",
-      "description": "Maximum characters read from one model response, excluding the cut notice and the response's last sentence, still said after it; text before a tool call and the answer after it count apart. 0 reads everything.",
-      "default": 600
-    },
-    "sharePlayback": {
-      "type": "boolean",
-      "title": "TTS: Take turns with other sessions",
-      "description": "Play one session at a time when several Claude Code sessions on this machine read aloud, notices and answers first. Off: each session plays at once, over the others.",
-      "default": true
-    },
-    "maxWaitSeconds": {
-      "type": "number",
-      "title": "TTS: Max wait for other sessions",
-      "description": "Seconds text before a tool call waits while another Claude Code session reads aloud; past it that text is dropped. Notices and answers always wait to be read. 0 waits without limit.",
-      "default": 60
-    },
-    "interruptOnPrompt": {
-      "type": "boolean",
-      "title": "TTS: Stop on new prompt",
-      "description": "Stop speaking when you submit a new prompt.",
-      "default": true
-    },
-    "stopOnEscape": {
-      "type": "boolean",
-      "title": "TTS: Stop on Esc",
-      "description": "Stop speaking when you press Esc at the prompt while Claude is not working. While Claude works, Esc interrupts it as before, which stops the speech too.",
-      "default": true
-    },
-    "replayButton": {
-      "type": "boolean",
-      "title": "TTS: Replay button under answers",
-      "description": "Place a row under each answer with a button that reads it again, whole, and stops it while it is read.",
-      "default": true
-    },
-    "modelPrompt": {
-      "type": "string",
-      "title": "TTS: Prompt for the model",
-      "description": "Added to Claude's system prompt while replies are read (stream and final modes), so that what is spoken reads well. Empty: add nothing.",
-      "default": "応答は音声で読み上げられています。説明やツール呼び出しの合間の進捗報告は原則として日本語で書いてください。ただし、コード・識別子・引用はそのまま保持し、ユーザーが指定した言語を優先してください。"
-    },
-    "summary": {
-      "type": "boolean",
-      "title": "TTS: Read the summary only",
-      "description": "Ask Claude to open long answers with a summary line (**要約**: …) and read only that line where an answer has one (stream and final modes). /tts replay still reads the whole answer. /tts summary on and /tts summary off set this.",
-      "default": false
-    },
-    "irodoriUrl": {
-      "type": "string",
-      "title": "TTS: Irodori URL",
-      "description": "Base URL of Irodori-TTS.",
-      "default": "http://localhost:8088"
-    },
-    "irodoriVoice": {
-      "type": "string",
-      "title": "TTS: Irodori voice",
-      "description": "Reference voice id registered on the Irodori server.",
-      "default": ""
-    },
-    "irodoriModelVoices": {
-      "type": "string",
-      "title": "TTS: Irodori voice per model",
-      "description": "A voice id for each model, so you hear which model speaks: opus=a, sonnet=b. A name matches the models whose id contains it (opus: claude-opus-5-5), the longest such name winning; other models read with 'TTS: Irodori voice'. /tts model sets this.",
-      "default": ""
-    },
     "voicevoxUrl": {
       "type": "string",
-      "title": "TTS: VOICEVOX URL",
-      "description": "Base URL of VOICEVOX (AivisSpeech: http://localhost:10101).",
+      "title": "VOICEVOX の URL",
+      "description": "VOICEVOX か互換エンジンの URL です（AivisSpeech は http://localhost:10101）。",
       "default": "http://localhost:50021"
-    },
-    "voicevoxSpeaker": {
-      "type": "number",
-      "title": "TTS: VOICEVOX speaker",
-      "description": "Style id passed as speaker (3: ずんだもん ノーマル).",
-      "default": 3
     },
     "voicevoxModelSpeakers": {
       "type": "string",
-      "title": "TTS: VOICEVOX speaker per model",
-      "description": "A style id for each model, so you hear which model speaks: opus=3, sonnet=2, haiku=8. A name matches the models whose id contains it (opus: claude-opus-5-5), the longest such name winning; other models read with 'TTS: VOICEVOX speaker'. /tts model sets this.",
+      "title": "VOICEVOX のモデル別の声",
+      "description": "モデルごとの声の番号です。opus=3, sonnet=2 のように書くと、どのモデルが話しているか声で分かります。名前はモデルの ID の一部で、いくつも合うときは長い方を使います。どれにも合わないモデルは「VOICEVOX の声（番号）」で読みます。/tts voice opus なら一覧から選べます。",
+      "default": ""
+    },
+    "irodoriUrl": {
+      "type": "string",
+      "title": "Irodori の URL",
+      "description": "Irodori-TTS のサーバーの URL です。",
+      "default": "http://localhost:8088"
+    },
+    "irodoriModelVoices": {
+      "type": "string",
+      "title": "Irodori のモデル別の声",
+      "description": "モデルごとの声の ID です。opus=sample, sonnet=narrator のように書くと、どのモデルが話しているか声で分かります。名前はモデルの ID の一部で、いくつも合うときは長い方を使います。どれにも合わないモデルは「Irodori の声」で読みます。/tts voice opus なら一覧から選べます。",
       "default": ""
     },
     "command": {
       "type": "string",
-      "title": "TTS: Command (engine=command)",
-      "description": "For engine=command: argv split on spaces, {out} replaced by the wav path to write; the text arrives on stdin.",
+      "title": "読み上げコマンド",
+      "description": "エンジンの command が使うコマンドです。空白で区切って引数にします。読む文は標準入力で渡し、{out} は書き出す wav のパスに置き換えます。",
       "default": ""
     },
     "noticeDone": {
       "type": "string",
-      "title": "TTS notice: done",
-      "description": "Said in notify mode as a turn ends with an answer. Empty: say nothing.",
+      "title": "通知の文: 完了",
+      "description": "回答が終わったときに言う文です（notify のときだけ）。空にすると言いません。",
       "default": "完了しました。"
     },
     "noticeError": {
       "type": "string",
-      "title": "TTS notice: error",
-      "description": "Said in notify mode as an API error ends a turn. Empty: say nothing.",
+      "title": "通知の文: エラー",
+      "description": "API のエラーで止まったときに言う文です（notify のときだけ）。空にすると言いません。",
       "default": "エラーで止まりました。"
     },
     "noticeRefusal": {
       "type": "string",
-      "title": "TTS notice: refusal",
-      "description": "Said in notify mode as the model refuses. Empty: say nothing.",
+      "title": "通知の文: 応答できない",
+      "description": "モデルが応答を断ったときに言う文です（notify のときだけ）。空にすると言いません。",
       "default": "応答できませんでした。"
     },
     "noticeQuestion": {
       "type": "string",
-      "title": "TTS notice: question",
-      "description": "Said as a question opens, before the question itself. Empty: silence both the notice and the question.",
+      "title": "通知の文: 質問",
+      "description": "質問が1件出たとき、質問文の前に言う文です。空にすると、質問文も読みません。",
       "default": "質問があります。"
     },
     "noticeQuestions": {
       "type": "string",
-      "title": "TTS notice: questions",
-      "description": "Said as several questions open, in place of reading them; {n} is their number. Empty: say nothing.",
+      "title": "通知の文: 複数の質問",
+      "description": "質問がいくつも出たときに、質問文の代わりに言う文です。{n} が件数になります。空にすると言いません。",
       "default": "質問が{n}件あります。"
     },
     "noticePlan": {
       "type": "string",
-      "title": "TTS notice: plan",
-      "description": "Said as a plan waits for approval. Empty: say nothing.",
+      "title": "通知の文: プランの承認",
+      "description": "プランの承認を待つときに言う文です。空にすると言いません。",
       "default": "プランの確認をお願いします。"
     },
     "noticeCommand": {
       "type": "string",
-      "title": "TTS notice: command",
-      "description": "Said as a Bash permission dialog opens, before the command's description. Empty: silence both the notice and the description.",
+      "title": "通知の文: コマンドの許可",
+      "description": "Bash の許可を待つとき、コマンドの説明の前に言う文です。空にすると、説明も読みません。",
       "default": "コマンドの確認をお願いします。"
     },
     "noticeTool": {
       "type": "string",
-      "title": "TTS notice: tool",
-      "description": "Said as any other tool's permission dialog opens. Empty: say nothing.",
+      "title": "通知の文: ツールの許可",
+      "description": "Bash 以外のツールの許可を待つときに言う文です。空にすると言いません。",
       "default": "ツールの許可をお願いします。"
     },
     "noticeSandbox": {
       "type": "string",
-      "title": "TTS notice: sandbox",
-      "description": "Said as a sandboxed command waits for you to allow network access. Empty: say nothing and keep reading.",
+      "title": "通知の文: ネットワーク許可",
+      "description": "サンドボックスの中のコマンドが、ネットワークの許可を待つときに言う文です。空にすると、何も言わずに読み続けます。",
       "default": "ネットワークの許可をお願いします。"
     },
     "noticeTeammate": {
       "type": "string",
-      "title": "TTS notice: teammate",
-      "description": "Said as a teammate agent waits for your permission. Empty: say nothing and keep reading.",
+      "title": "通知の文: チームの許可待ち",
+      "description": "チームのエージェントが許可を待つときに言う文です。空にすると、何も言わずに読み続けます。",
       "default": "チームのエージェントが許可を待っています。"
     },
     "noticeGoal": {
       "type": "string",
-      "title": "TTS notice: goal",
-      "description": "Said as Claude proposes a session goal for you to approve. Empty: say nothing and keep reading.",
+      "title": "通知の文: ゴールの提案",
+      "description": "Claude がセッションのゴールを提案して、承認を待つときに言う文です。空にすると、何も言わずに読み続けます。",
       "default": "ゴールの確認をお願いします。"
     },
     "noticeInput": {
       "type": "string",
-      "title": "TTS notice: input",
-      "description": "Said as an MCP server or a setup step waits for your input. Empty: say nothing and keep reading.",
+      "title": "通知の文: 入力の依頼",
+      "description": "MCP サーバーなどが入力を待つときに言う文です。空にすると、何も言わずに読み続けます。",
       "default": "入力をお願いします。"
     },
     "noticeCut": {
       "type": "string",
-      "title": "TTS notice: cut",
-      "description": "Said where a response passes 'TTS: Max characters per response' and the rest is skipped. Empty: say nothing.",
+      "title": "通知の文: 上限で省略",
+      "description": "「読む文字数の上限」を超えて、残りを飛ばすときに言う文です。空にすると言いません。",
       "default": "途中を省略します。"
     },
     "noticeCode": {
       "type": "string",
-      "title": "TTS notice: code",
-      "description": "Said where a fenced code block is skipped (stream and final modes). Empty: say nothing.",
+      "title": "通知の文: コードの省略",
+      "description": "コードブロックを飛ばすところで言う文です（stream と final）。空にすると言いません。",
       "default": "コードは省略します。"
     },
     "noticeTable": {
       "type": "string",
-      "title": "TTS notice: table",
-      "description": "Said where a Markdown table is skipped (stream and final modes). Empty: say nothing.",
+      "title": "通知の文: 表の省略",
+      "description": "表を飛ばすところで言う文です（stream と final）。空にすると言いません。",
       "default": "表は省略します。"
     },
     "noticeQuote": {
       "type": "string",
-      "title": "TTS notice: quote",
-      "description": "Said before a block quote, joined to its first sentence (stream and final modes). Empty: say nothing.",
+      "title": "通知の文: 引用の前",
+      "description": "引用の最初の文に、つなげて言う文です（stream と final）。空にすると言いません。",
       "default": "引用、"
     }
   }

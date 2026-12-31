@@ -2,13 +2,28 @@ import type { PluginOptions } from "claude-code"
 
 import { type EngineName, ENGINES } from "./engines"
 
-/** What a working directory pins: its engine, and the voice it chose for each engine. */
+/** What a directory pins: its engine, and the voice it chose for each engine. */
 export type Pin = { engine: EngineName; voices: Partial<Record<EngineName, string>> }
 
-/** Pins by working directory, as `$.store` keeps them. */
+/** Pins by directory, as `$.store` keeps them. */
 export type Pins = Record<string, Pin>
 
 export const PINS_KEY = "pins"
+
+/**
+ * Where a session runs: its project root, which a shell's `cd` does not move, and the root of the
+ * repository holding it, one for all its worktrees.
+ */
+export type Place = { root: string; repo?: string }
+
+/** The pin in effect at `place` and the directory it is kept for: the root's own, else its repository's. */
+export function pinAt(pins: Pins, { root, repo }: Place): { directory: string; pin: Pin } | undefined {
+  for (const directory of [root, repo]) {
+    const pin = directory === undefined ? undefined : pins[directory]
+    if (directory !== undefined && pin !== undefined) return { directory, pin }
+  }
+  return undefined
+}
 
 /** The options with a directory's pin laid over them; the options alone without one. */
 export function pinnedOptions(options: PluginOptions, pin: Pin | undefined): PluginOptions {

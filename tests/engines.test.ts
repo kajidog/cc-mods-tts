@@ -13,7 +13,7 @@ describe("engines", () => {
 
   test("irodori refuses to synthesize without a voice", async () => {
     const engine = ENGINES.irodori.load(options({ irodoriUrl: "http://x/", irodoriVoice: "" }))
-    expect(() => engine.synthesis("a", "/tmp/a.wav")).toThrow("irodoriVoice")
+    expect(() => engine.synthesis("a", "/tmp/a.wav")).toThrow("声が決まっていません（/tts voice で選ぶ）")
   })
 
   test("voicevox queries, then synthesizes with the speed", async () => {
@@ -49,7 +49,7 @@ describe("engines", () => {
     // A model with a voice of its own reads with no voice set for the rest.
     const irodori = ENGINES.irodori.load(options({ irodoriUrl: "http://x", irodoriVoice: "", irodoriModelVoices: "sonnet=b" }))
     expect(JSON.parse(String(irodori.synthesis("a", "/tmp/a.wav", "b")[0]?.stdin)).voice).toBe("b")
-    expect(() => irodori.synthesis("a", "/tmp/a.wav")).toThrow("irodoriVoice")
+    expect(() => irodori.synthesis("a", "/tmp/a.wav")).toThrow("声が決まっていません")
     expect(irodori.voices?.byModel).toEqual({ sonnet: "b" })
     expect(irodori.voices?.selectByModel({})).toEqual({ key: "tts.irodoriModelVoices", value: "" })
   })
@@ -67,8 +67,20 @@ describe("engines", () => {
     expect(irodori?.current).toBe("b")
     const voicevox = ENGINES.voicevox.load(options({ voicevoxUrl: "http://x", voicevoxSpeaker: 3 })).voices
     const listed = '[{"name":"ずんだもん","styles":[{"id":3,"name":"ノーマル"}]}]'
-    expect(voicevox?.parse(listed)).toEqual([{ value: "3", label: "ずんだもん ノーマル" }])
+    expect(voicevox?.parse(listed)).toEqual([{ value: "3", label: "ずんだもん ノーマル", group: "ずんだもん" }])
     expect(voicevox?.current).toBe("3")
+    // What each takes for an id where it cannot list its voices.
+    expect([voicevox?.isId("8"), voicevox?.isId("ずんだもん"), irodori?.isId("sample")]).toEqual([true, false, true])
+    expect([voicevox?.nameless("8"), irodori?.nameless("sample")]).toEqual(["8 番", "sample"])
+  })
+
+  test("each engine says what is wrong and what to do while it cannot read", async () => {
+    const load = (name: keyof typeof ENGINES) => ENGINES[name].load(options({ voicevoxUrl: "http://x", irodoriUrl: "http://y", command: "say -o {out}" }))
+    expect(load("voicevox").trouble.down).toEqual(["応答しません（http://x）", "起動するか、/config の「VOICEVOX の URL」を直す"])
+    expect(load("irodori").trouble.unset).toEqual(["声が決まっていません", "/tts voice で選ぶ"])
+    expect(load("command").trouble.down[0]).toBe("say が見つかりません")
+    expect(load("command").trouble.unset[1]).toContain("「読み上げコマンド」")
+    expect([load("command").isSpeedIgnored, load("voicevox").isSpeedIgnored]).toEqual([true, undefined])
   })
 
   test("Windows probes use native commands and do not write to /dev/null", async () => {
