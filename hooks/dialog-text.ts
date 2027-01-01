@@ -1,3 +1,5 @@
+import type { ModelApiError } from "claude-code"
+
 import type { Notices } from "./config"
 import { type Reader, type Spoken, toSentences } from "./speech-text"
 
@@ -28,6 +30,29 @@ export function waitingNotice(waitingFor: string | undefined, notices: Notices):
       return notices.input
     default:
       return undefined
+  }
+}
+
+/**
+ * The notice said as an API error ends a turn, by the kind StopFailure named just before it: the
+ * rate limit, the server's side and the account each have their own; any other, or none heard, the error's.
+ */
+export function failureNotice(error: ModelApiError | undefined): keyof Notices {
+  switch (error) {
+    case "rate_limit":
+      return "rateLimit"
+    case "overloaded":
+    case "server_error":
+      return "server"
+    case "authentication_failed":
+    case "oauth_org_not_allowed":
+    case "account_on_hold":
+    case "verification_required":
+    case "billing_error":
+    case "cloud_credential_error":
+      return "account"
+    default:
+      return "error"
   }
 }
 

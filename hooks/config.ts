@@ -8,7 +8,14 @@ export type ReadMode = "stream" | "final" | "notify"
 /** The lines said as notices, each a `/config` row; an empty one stays silent. */
 export type Notices = {
   done: string
+  /** Said as an API error ends a turn that none of the three below names. */
   error: string
+  /** Said as a turn ends on the API's rate limit, a usage limit's included. */
+  rateLimit: string
+  /** Said as a turn ends on the API being overloaded or failing on its side. */
+  server: string
+  /** Said as a turn ends on the account: its login, its billing, its standing. */
+  account: string
   refusal: string
   question: string
   /** `{n}` is the number of questions. */
@@ -31,6 +38,9 @@ export type Notices = {
 const NOTICE_OPTIONS: Record<keyof Notices, string> = {
   done: "noticeDone",
   error: "noticeError",
+  rateLimit: "noticeRateLimit",
+  server: "noticeServer",
+  account: "noticeAccount",
   refusal: "noticeRefusal",
   question: "noticeQuestion",
   questions: "noticeQuestions",

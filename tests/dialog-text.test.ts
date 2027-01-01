@@ -5,6 +5,9 @@ import { dialogSpeech as speechWith, waitingNotice } from "../hooks/dialog-text"
 const notices = {
   done: "",
   error: "",
+  rateLimit: "",
+  server: "",
+  account: "",
   refusal: "",
   question: "質問があります。",
   questions: "質問が{n}件あります。",

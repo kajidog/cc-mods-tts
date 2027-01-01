@@ -1,5 +1,5 @@
 import { atom, read, update } from "claude-code"
-import type { CommandRunResult, EngineInterface, Register, SessionState as SessionActivity } from "claude-code"
+import type { CommandRunResult, EngineInterface, ModelApiError, Register, SessionState as SessionActivity } from "claude-code"
 
 import type { AnswerRow, AnswerRows, DictionaryView, EngineState, PickerOption, SpeechState, Tts } from "../types"
 
@@ -58,7 +58,7 @@ import {
   voiceInUse,
   voiceOf,
 } from "./control"
-import { DIALOG_TOOLS, dialogSpeech, waitingNotice } from "./dialog-text"
+import { DIALOG_TOOLS, dialogSpeech, failureNotice, waitingNotice } from "./dialog-text"
 import { isEscapeForSpeech } from "./escape"
 import {
   ANSWER_PRIORITY,
@@ -198,6 +198,8 @@ export const register: Register = (on, options) => {
   let isTurnMuted = false
   // Whether a turn of the main loop is under way: `activity` is busy while a command runs too.
   let isTurnRunning = false
+  // What kind of API failure the main loop's turn stopped on, as StopFailure says just before the turn ends.
+  let stopFailure: ModelApiError | undefined
   // The main loop's responses, counted in every mode; `$.tts` stopping drops the one streaming then,
   // so a turn whose answer is that response does not read it at its end.
   let responseCount = 0
@@ -1500,10 +1502,17 @@ export const register: Register = (on, options) => {
     if (!("agentId" in e) || e.agentId === undefined) {
       isTurnRunning = true
       isTurnMuted = false
+      stopFailure = undefined
       turnFirstStep = stepCount + 1
     }
     return next(e)
   })
+
+  // The kind of API failure the main loop's turn stopped on, which turn.complete, raised next, says.
+  on("classic.StopFailure", ($, e, next) => {
+    if (e.agent_id === undefined) stopFailure = e.error
+    return next(e)
+  }).catch(($, e, next) => next(e))
 
   on("turn.complete", async ($, e, next) => {
     if (e.agentId === undefined) isTurnRunning = false
@@ -1529,7 +1538,8 @@ export const register: Register = (on, options) => {
         enqueue(toSentences(answerText(e.answer), readAloud), budget)
         finishResponse(budget)
       }
-      const notice = TURN_NOTICES[e.reason]
+      // An API error is said by its kind: the rate limit, the server's side or the account, else as an error.
+      const notice = e.reason === "error" ? failureNotice(stopFailure) : TURN_NOTICES[e.reason]
       // Said as it is: a notice is no sentence read lately for /tts dict to list.
       if (notice !== undefined && (config.mode === "notify" || notice !== "done")) sayFixed(notices()[notice], noticeOrigin())
     }
