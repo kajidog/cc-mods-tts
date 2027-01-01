@@ -188,13 +188,13 @@
     "noticeError": {
       "type": "string",
       "title": "通知の文: エラー",
-      "description": "API のエラーで止まったときに言う文です（notify のときだけ）。空にすると言いません。",
+      "description": "API のエラーで止まったときに言う文です（どのモードでも。stream と final では、読んだところまでの後に言います）。空にすると言いません。",
       "default": "エラーで止まりました。"
     },
     "noticeRefusal": {
       "type": "string",
       "title": "通知の文: 応答できない",
-      "description": "モデルが応答を断ったときに言う文です（notify のときだけ）。空にすると言いません。",
+      "description": "モデルが応答を断ったときに言う文です（どのモードでも）。空にすると言いません。",
       "default": "応答できませんでした。"
     },
     "noticeQuestion": {

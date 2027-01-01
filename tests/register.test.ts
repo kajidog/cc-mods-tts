@@ -1428,3 +1428,42 @@ test("clips kept past the limit go as a session starts, the oldest first, with p
   await settle()
   expect(observed.removed.filter(path => path.includes("/notices/")).sort()).toEqual(["/data/tts/notices/000.wav", "/data/tts/notices/001.wav", "/data/tts/notices/old.wav.x.part"])
 })
+
+// A turn that fails is announced in every mode: only notify says that one was answered.
+
+test("in final mode, a turn that fails says so, and one answered reads its answer alone", { options: { ...options, mode: "final" } }, async ($, on) => {
+  const observed = host(on)
+  await $.session.start(start)
+  // An interrupted turn stops what is being read, and says nothing.
+  await $.turn.complete({ ...completed(""), reason: "aborted", isAborted: true, turnId: "a" })
+  await $.turn.complete({ ...completed(""), reason: "error", turnId: "b" })
+  await $.turn.complete({ ...completed(""), reason: "refusal", refusal: { category: null, explanation: null }, turnId: "c" })
+  await $.turn.complete({ ...completed("答えです。"), turnId: "d" })
+  await observed.idle()
+  await settle()
+  expect(observed.spoken()).toEqual(["エラーで止まりました。", "応答できませんでした。", "答えです。"])
+})
+
+test("in stream mode, a turn that fails says so after what was read of it", { options }, async ($, on) => {
+  const observed = host(on)
+  on("turn.step", async function* (_, e) {
+    yield { kind: "text", ref: 1, index: 0, text: "途中です。" }
+    return { ...stepResult, turnId: e.turnId, index: e.index }
+  })
+  await $.session.start(start)
+  await $.turn.start({ text: "q", turnId: "turn" })
+  for await (const _ of $.turn.step(step)) { /* Read as it streams, then the API fails. */ }
+  await $.turn.complete({ ...completed(""), reason: "error" })
+  await observed.idle()
+  await settle()
+  expect(observed.spoken()).toEqual(["途中です。", "エラーで止まりました。"])
+})
+
+test("a failure notice left empty says nothing in any mode", { options: { ...options, mode: "final", noticeError: "" } }, async ($, on) => {
+  const observed = host(on)
+  await $.session.start(start)
+  await $.turn.complete({ ...completed(""), reason: "error" })
+  await observed.idle()
+  await settle()
+  expect(observed.spoken()).toEqual([])
+})

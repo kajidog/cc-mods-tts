@@ -102,7 +102,10 @@ import { SUMMARY_PROMPT, SummaryFilter, summaryOf } from "./summary"
 import { capLength, QUOTE_ENDED, QUOTED, type Reader, SKIPPED_CODE, SKIPPED_TABLE, type Spoken, SpeechSplitter, toSentences } from "./speech-text"
 import { refusalOf } from "./values"
 
-/** Which notice notify mode says as a turn ends; an interrupted turn stays silent. */
+/**
+ * Which notice is said as a turn ends: in notify mode each; in the others, whose answer is read, only that
+ * the turn failed. An interrupted turn stays silent.
+ */
 const TURN_NOTICES: Partial<Record<string, keyof Notices>> = { answer: "done", error: "error", refusal: "refusal" }
 /** What the status line says of the engine in use while it cannot read. */
 const ENGINE_ISSUES = { down: "応答なし", unset: "未設定" } as const
@@ -1528,7 +1531,7 @@ export const register: Register = (on, options) => {
       }
       const notice = TURN_NOTICES[e.reason]
       // Said as it is: a notice is no sentence read lately for /tts dict to list.
-      if (config.mode === "notify" && notice !== undefined) sayFixed(notices()[notice], noticeOrigin())
+      if (notice !== undefined && (config.mode === "notify" || notice !== "done")) sayFixed(notices()[notice], noticeOrigin())
     }
     const completed = await next(e)
     // Placed once the turn has ended, so the row comes after everything the turn wrote.
