@@ -50,7 +50,7 @@ describe("complete", () => {
 })
 
 test("the help lists every command within 80 cells, and the hint stays on one line", async () => {
-  for (const name of ["on", "off", "stop", "replay", "voice", "speed", "volume", "mode", "summary", "engine", "pin", "unpin", "test", "dict", "fix", "config", "help"]) {
+  for (const name of ["on", "off", "stop", "replay", "voice", "speed", "volume", "mode", "summary", "engine", "pin", "unpin", "test", "dict", "fix", "cache", "config", "help"]) {
     expect(HELP).toContain(`/tts ${name}`)
   }
   // Drawn five cells in, under the command, after the name of the mod.

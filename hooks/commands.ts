@@ -21,6 +21,7 @@ const COMMANDS: readonly { name: string; takes?: string; help: string }[] = [
   { name: "test", takes: "[文]", help: "試しに読んで、鳴るか確かめる" },
   { name: "dict", takes: "[言葉] [読み]", help: "読み方を辞書に登録する。言葉なしで一覧から" },
   { name: "fix", help: "この会話の読み間違いを AI に探させる" },
+  { name: "cache", takes: "[clear]", help: "保存した通知の音声の数。clear で消して作り直す" },
   { name: "config", help: "すべての設定を開く" },
   { name: "help", help: "この一覧" },
 ]
@@ -73,6 +74,8 @@ export function complete(before: string, word: string, known: Known): Suggestion
       return matching(mark(known.engines.map(({ value, label }) => ({ text: value, description: label })), known.currentValue("engine")), word)
     case "replay":
       return matching([{ text: "select", description: "前の発言から選ぶ" }], word)
+    case "cache":
+      return matching([{ text: "clear", description: "保存した通知の音声を消して作り直す" }], word)
     // A word with a space is typed with `=`, which the completion does not write.
     case "dict":
       return matching(known.words.filter(entry => !/\s/.test(entry.word)).map(entry => ({ text: entry.word, description: entry.reading })), word)

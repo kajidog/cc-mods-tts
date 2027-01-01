@@ -46,6 +46,12 @@ export type LoadedEngine = {
   /** A command that exits 0 when the engine answers; absent while it is not set up. */
   probe?: string[]
   /**
+   * What the engine's audio of a text depends on beside the text, read in `voice` as `synthesis` takes
+   * it: two clips of one text under the same sound are heard the same. A fixed phrase's clip is kept
+   * between sessions under it, so a setting that changes the sound is in it.
+   */
+  sound: (voice?: string) => string
+  /**
    * The commands that write `text`, spoken, to the wav file `out`. Audio is
    * binary and the plugin environment reads text only, so requests go through
    * curl. Throws `NotSetUp` when a setting it needs is unset. `voice`, a `/tts voice` id,

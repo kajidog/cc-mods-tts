@@ -75,6 +75,7 @@ import {
   STREAM_PRIORITY,
 } from "./floor"
 import { type EngineName, ENGINES, type LoadedEngine, NotSetUp, type Step } from "./engines"
+import { clearKept, countKept, evictKept, keep, keptFolder, keptName, takeKept } from "./kept-clips"
 import { isModelName, modelNames, toModelName } from "./model-voices"
 import { MODELS_ROW, pickerText, pickerView, turnTo } from "./picker"
 import { type Pin, pinAt, PINS_KEY, type Pins, type Place, pinnedOptions, toPins } from "./pins"
@@ -85,6 +86,7 @@ import {
   CLAUDE_PLAYER,
   canStream,
   findPlayerCommand,
+  isPadded,
   isStreamFailed,
   isStreamRefused,
   isStreamSynthesized,
@@ -155,7 +157,10 @@ type Budget = Origin & {
 type Origin = { step?: number; priority: number; model?: string }
 const NOTICE: Origin = { priority: NOTICE_PRIORITY }
 
-/** `cacheAs` keeps the synthesized clip at that path for the next time; `seq` numbers speech in the order queued. */
+/**
+ * `cacheAs` marks a fixed phrase: its clip is kept at that path for the next time, and between sessions,
+ * and it is said from the clip kept where there is one. `seq` numbers speech in the order queued.
+ */
 type Sentence = Origin & { text: string; generation: number; seq: number; cacheAs?: string }
 /**
  * `source` writes the clip's speech to stdout, played as it comes; should the engine refuse to
@@ -272,8 +277,11 @@ export const register: Register = (on, options) => {
     ahead.add(clip)
     clips.push(clip)
   }
-  // Notices are few and fixed: each is synthesized once per load and voice, then replayed at once.
+  // Fixed phrases (notices) are few: each is synthesized once per voice, then said again from its clip.
+  // This load's clips are here; they are kept between sessions too, in `keptIn`.
   const cachedNotices = new Map<string, string>()
+  // Set by session.start: the folder of the plugin's data folder clips are kept in; undefined for none.
+  let keptIn: string | undefined
   /** A notice's clip as it is cached: its text in the voice of the model it is said for. */
   const noticeKey = (text: string, model: string | undefined) => `${voiceOf(engine, model) ?? ""}\n${text}`
   let directory = ""
@@ -402,14 +410,20 @@ export const register: Register = (on, options) => {
     return stop()
   }
 
-  /** Queues `text` to be said next; called right after a stop, it plays first. */
-  const queueNotice = (text: string) => {
+  /**
+   * Queues a fixed phrase, said from the clip kept of it where there is one. It goes after what is queued
+   * before it, as a sentence does: a clip kept is found as its turn to be synthesized comes.
+   */
+  const sayFixed = (text: string, origin: Origin) => {
     if (text === "") return
-    const origin = noticeOrigin()
-    const cached = cachedNotices.get(noticeKey(text, origin.model))
-    if (cached !== undefined) return queueClip({ ...origin, text, file: cached, generation, seq: track(origin), isCached: true })
-    sentences.push({ ...origin, text, generation, seq: track(origin), cacheAs: `${directory}/notice-${noticeCount++}.wav` })
+    const { step, priority, model } = origin
+    for (const piece of capLength(text)) {
+      sentences.push({ text: piece, generation, step, priority, model, seq: track(origin), cacheAs: `${directory}/notice-${noticeCount++}.wav` })
+    }
   }
+
+  /** Queues a notice to be said next; called right after a stop, it plays first. */
+  const queueNotice = (text: string) => sayFixed(text, noticeOrigin())
 
   /** Queues `text` for synthesis, in pieces an engine takes. */
   const say = (text: string, origin: Origin) => {
@@ -437,7 +451,7 @@ export const register: Register = (on, options) => {
       if (text === SKIPPED_CODE || text === SKIPPED_TABLE) {
         const notice = text === SKIPPED_CODE ? notices().code : notices().table
         if (budget?.isCut !== true && notice !== "") {
-          say((quoting.lead ?? "") + notice, origin)
+          sayFixed((quoting.lead ?? "") + notice, origin)
           quoting.lead = undefined
         }
         continue
@@ -447,7 +461,7 @@ export const register: Register = (on, options) => {
         const length = Array.from(text).length
         if (!budget.isCut && budget.spoken + length > config.maxCharsPerTurn) {
           budget.isCut = true
-          say(notices().cut, origin)
+          sayFixed(notices().cut, origin)
         }
         // Each skipped sentence may be the last, so the one that passes the limit counts too.
         // The quote notice stays for the quote's later sentences, any of which may be the last.
@@ -573,6 +587,9 @@ export const register: Register = (on, options) => {
     if (player === undefined) $.ui.toast(`tts: ${NO_PLAYER.join("。")}`)
 
     directory = await prepareDirectory($, isWindows)
+    keptIn = await keptFolder($)
+    // The clips kept past the limit go; nothing waits for it.
+    if (keptIn !== undefined) void evictKept($, keptIn, await $.clock.now())
     const inheritedFloorName = await read($, floorId)
     floorName = inheritedFloorName ?? floorName
     await update($, floorId, () => floorName)
@@ -655,6 +672,34 @@ export const register: Register = (on, options) => {
       showStatus()
     }
 
+    /** The name the clip of `text` is kept under, as `used` reads it for `model` through this player. */
+    const keptNameOf = (used: LoadedEngine, text: string, model: string | undefined) => keptName(used.sound(voiceOf(used, model)), isPadded(player), text)
+
+    /**
+     * The clip of a fixed phrase said before in the voice of `model`: this load's, or one kept from
+     * another, copied to `file` and this load's from then on. Undefined where there is none yet.
+     */
+    const keptClip = async (text: string, model: string | undefined, file: string): Promise<string | undefined> => {
+      const key = noticeKey(text, model)
+      const cached = cachedNotices.get(key)
+      if (cached !== undefined || keptIn === undefined) return cached
+      const used = engine
+      const isTaken = await takeKept($, keptIn, keptNameOf(used, text, model), file)
+      // Switched meanwhile: the clip is the sound of another engine, which the file is synthesized over.
+      if (!isTaken || used !== engine) return undefined
+      cachedNotices.set(key, file)
+      return file
+    }
+
+    /** Keeps the clip of a fixed phrase `used` synthesized, for later sessions; nothing waits for it, and a failure is logged alone. */
+    const keepClip = (used: LoadedEngine, text: string, model: string | undefined, file: string) => {
+      const folder = keptIn
+      if (folder === undefined) return
+      void keep($, folder, keptNameOf(used, text, model), file).catch((error: unknown) =>
+        $.ui.log(`tts: a notice's clip was not kept: ${messageOf(error)}`, { to: "debug" }),
+      )
+    }
+
     /**
      * Synthesizes `speech` to `file`, with the fallback should the engine in use fail; true when the fallback read it.
      * `failed` is the engine's failure already met for this speech: the fallback reads at once, not after another.
@@ -720,8 +765,16 @@ export const register: Register = (on, options) => {
         const { generation: clipGeneration, step, priority, seq, model } = sentence
         let isHandedOff = false
         try {
+          // A fixed phrase said before, in this load or another session, is said from its clip at once.
+          const kept = sentence.cacheAs === undefined ? undefined : await keptClip(sentence.text, model, sentence.cacheAs)
+          if (!isCurrent()) continue
+          if (kept !== undefined) {
+            queueClip({ text: sentence.text, file: kept, generation: clipGeneration, step, priority, model, seq, isCached: true })
+            isHandedOff = true
+            continue
+          }
           // With nothing before it to play, a sentence plays as it is synthesized; after others, it is synthesized
-          // while they play. A notice is kept as a file to say again.
+          // while they play. A fixed phrase is synthesized to a file, kept to say again.
           const isFirst = ![...ahead].some(isLive)
           let source: Omit<Source, "finish"> | undefined
           let failed: { error: unknown } | undefined
@@ -739,6 +792,7 @@ export const register: Register = (on, options) => {
             isHandedOff = true
             continue
           }
+          const synthesizer = engine
           const isFallback = await render(sentence, file, synthesisProcess, failed)
           if (!isCurrent()) {
             await removeFiles($, [file])
@@ -750,11 +804,13 @@ export const register: Register = (on, options) => {
             await removeFiles($, [file, `${file}.t.wav`])
             continue
           }
-          // A notice the fallback read is kept for this time only: the engine may be back next time.
-          const isCached = sentence.cacheAs !== undefined && !isFallback
+          // A notice the fallback read is said this time only: the engine may be back next time. One read by
+          // an engine switched from meanwhile is not the sound of the one in use.
+          const isCached = sentence.cacheAs !== undefined && !isFallback && synthesizer === engine
           if (isCached) cachedNotices.set(noticeKey(sentence.text, model), file)
           queueClip({ text: sentence.text, file, generation: clipGeneration, step, priority, model, seq, isCached })
           isHandedOff = true
+          if (isCached) keepClip(synthesizer, sentence.text, model, file)
         } catch (error) {
           await removeFiles($, [file])
           if (isCurrent()) reportError(error)
@@ -1206,6 +1262,15 @@ export const register: Register = (on, options) => {
         const lexicon = lexiconWith(() => reloadBy(last => dictionaryHere($, place.root, isWindows, last)), home)
         return action === "fix" ? fixCommand($, lexicon) : dictionaryCommand($, lexicon, e.args.trim().replace(/^dict(?:\s+|$)/, ""))
       }
+      case "cache": {
+        if (keptIn === undefined) return reply("通知の音声は、このセッションの間だけ使い回します（保存するフォルダを Claude Code がくれません）")
+        const home = await (isWindows ? $.env.get("USERPROFILE") : $.env.get("HOME")).catch(() => undefined)
+        const where = shortPath(keptIn, home)
+        if (rest[0] !== "clear") return reply(noted(`通知の音声を ${await countKept($, keptIn)} 件保存しています（${where}）`, "作り直すには /tts cache clear"))
+        // This load's clips go too: the next notice is synthesized again, and kept anew.
+        cachedNotices.clear()
+        return reply(`保存していた通知の音声を ${await clearKept($, keptIn)} 件消しました。次に言うときに作り直します`)
+      }
       case "config":
         // Opened for the person at this terminal; while a turn runs, Claude Code would hold it back until the turn ends.
         return openConfig($, e.origin.kind === "composer" && !isTurnRunning)
@@ -1463,7 +1528,7 @@ export const register: Register = (on, options) => {
       }
       const notice = TURN_NOTICES[e.reason]
       // Said as it is: a notice is no sentence read lately for /tts dict to list.
-      if (config.mode === "notify" && notice !== undefined && notices()[notice] !== "") say(notices()[notice], noticeOrigin())
+      if (config.mode === "notify" && notice !== undefined) sayFixed(notices()[notice], noticeOrigin())
     }
     const completed = await next(e)
     // Placed once the turn has ended, so the row comes after everything the turn wrote.

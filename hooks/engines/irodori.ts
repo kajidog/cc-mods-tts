@@ -17,6 +17,7 @@ export const irodori: Engine = {
       trouble,
       note: "最初の1回は、モデルの読み込みで時間がかかることがあります",
       probe: curlProbe(`${url}/health`),
+      sound: modelVoice => JSON.stringify(["irodori", url, modelVoice ?? voice, Number(options.speed)]),
       synthesis: (text, out, modelVoice) => {
         const used = modelVoice ?? voice
         if (used === "") throw new NotSetUp(trouble.unset)

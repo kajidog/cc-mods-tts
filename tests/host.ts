@@ -140,7 +140,38 @@ export function host(on: On, blockedInput?: string, isWindows = false) {
     removed.push(e.path.replaceAll("\\", "/"))
     await engine.cleanup
     if (engine.removeError !== undefined) throw engine.removeError
+    kept.delete(fileOf(e.path))
     return { value: undefined }
+  })
+  // The plugin's data folder, which the clips of fixed phrases are kept in between sessions: `kept` holds
+  // them by path, with when each was written; `copies` logs every copy, from and to, by path. A test
+  // clears `data.folder` for a Claude Code that gives none.
+  const data = { folder: "/data/tts" as string | undefined, copies: [] as [from: string, to: string][] }
+  const kept = new Map<string, number>()
+  const isKept = (path: string) => data.folder !== undefined && path.startsWith(`${data.folder}/`)
+  on("process.hookEnv", () => {
+    if (data.folder === undefined) throw new Error("no data folder")
+    return { value: { CLAUDE_PLUGIN_DATA: data.folder } }
+  })
+  on("fs.copy", (_, e) => {
+    const [from, to] = [fileOf(e.from), fileOf(e.to)]
+    data.copies.push([from, to])
+    if (isKept(from) && !kept.has(from)) throw missing(e.from)
+    if (isKept(to)) kept.set(to, clock.now)
+    return { value: undefined }
+  })
+  on("fs.rename", (_, e) => {
+    const [from, to] = [fileOf(e.from), fileOf(e.to)]
+    const written = kept.get(from)
+    if (written === undefined) throw missing(e.from)
+    kept.delete(from)
+    kept.set(to, written)
+    return { value: undefined }
+  })
+  on("fs.list", (_, e) => {
+    const folder = fileOf(e.path ?? "")
+    const entries = [...kept].filter(([path]) => path.startsWith(`${folder}/`) && !path.slice(folder.length + 1).includes("/"))
+    return { value: entries.map(([path, mtimeMs]) => ({ name: path.slice(folder.length + 1), kind: "file" as const, size: 1, mtimeMs, isLink: false })) }
   })
   // The host's clock, which a test moves on by hand; what waits for a time is never called unless `isElapsing`.
   const clock = { now: 1_000_000, isElapsing: false }
@@ -189,7 +220,7 @@ export function host(on: On, blockedInput?: string, isWindows = false) {
     return { value: { code: 0, signal: null } }
   })
   return {
-    commands, processes, started, cancelled, floor, clock, engine, statuses, toasts, placed, audio, removed, place, stored, menu, files,
+    commands, processes, started, cancelled, floor, clock, engine, statuses, toasts, placed, audio, removed, place, stored, menu, files, data, kept,
     /** Writes a file as an editor or another session does, outside the mod. */
     edit: (path: string, text: string) => {
       files.set(path, text)
@@ -197,8 +228,8 @@ export function host(on: On, blockedInput?: string, isWindows = false) {
     },
     /** Waits until synthesis and playback stop asking the host for anything. */
     idle: async () => {
-      for (let seen = -1; seen !== commands.length + processes.length + removed.length;) {
-        seen = commands.length + processes.length + removed.length
+      for (let seen = -1; seen !== commands.length + processes.length + removed.length + data.copies.length;) {
+        seen = commands.length + processes.length + removed.length + data.copies.length
         await settle()
       }
     },

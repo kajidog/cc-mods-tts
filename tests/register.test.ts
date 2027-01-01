@@ -1308,3 +1308,123 @@ test("an engine with a voice for the model in use alone is checked in that voice
   expect(observed.statuses.at(-1)).toBeUndefined()
   expect((await $.command.run(command(""))).text).toContain("a（いまのモデル opus 専用の声）")
 })
+
+// Fixed phrases (notices) are said from a clip once synthesized: this load's, or one kept in the data folder.
+
+const notify = { ...options, mode: "notify" }
+/** The clips kept in the data folder, by name. */
+const keptClips = (observed: ReturnType<typeof host>) => [...observed.kept.keys()].filter(path => path.endsWith(".wav"))
+
+test("in notify mode, the notice a turn ends with is synthesized once, then said again from its clip", { options: notify }, async ($, on) => {
+  const observed = host(on)
+  await $.session.start(start)
+  for (const turnId of ["a", "b", "c"]) {
+    await $.turn.start({ text: "q", turnId })
+    await $.turn.complete({ ...completed("答えです。"), turnId })
+    await observed.idle()
+  }
+  await settle()
+  expect(observed.spoken()).toEqual(["完了しました。"])
+  expect(observed.plays()).toHaveLength(3)
+})
+
+test("the code, table and cut notices are synthesized once however often a response says them", { options: { ...options, mode: "final", maxCharsPerTurn: 20 } }, async ($, on) => {
+  const observed = host(on)
+  await $.session.start(start)
+  const code = "\n```sh\nnpm test\n```\n"
+  const table = "\n| a | b |\n|---|---|\n| 1 | 2 |\n"
+  for (const turnId of ["a", "b"]) {
+    await $.turn.complete({ ...completed(`前。${code}中。${table}後。${code}${"あ".repeat(20)}。最後。`), turnId })
+    await observed.idle()
+  }
+  await settle()
+  expect(observed.spoken()).toEqual(["前。", "コードは省略します。", "中。", "表は省略します。", "後。", "途中を省略します。", "最後。", "前。", "中。", "後。", "最後。"])
+})
+
+test("a notice's clip is kept for the next session, which says it without synthesizing it", { options: notify }, async ($, on) => {
+  const observed = host(on)
+  await $.session.start(start)
+  await $.turn.complete(completed("答えです。"))
+  await observed.idle()
+  await settle()
+  expect(keptClips(observed)).toHaveLength(1)
+  // Copied in beside the clip, then moved in whole: nothing half copied is left.
+  expect([...observed.kept.keys()].filter(path => path.endsWith(".part"))).toEqual([])
+  await $.session.end({ reason: "clear", sessionId: "session", resume: { id: "session" } })
+  await $.classic.SessionStart({ source: "clear" })
+  await $.turn.complete(completed("答えです。"))
+  await observed.idle()
+  await settle()
+  expect(observed.spoken()).toEqual(["完了しました。"])
+  expect(observed.plays()).toHaveLength(2)
+  expect(observed.data.copies.at(-1)).toEqual([keptClips(observed)[0], "/tmp/claude-tts-test2/notice-1.wav"])
+})
+
+test("a notice kept is said after what was queued before it, not ahead of it", { options: notify }, async ($, on) => {
+  const observed = host(on, "テストです。")
+  await $.session.start(start)
+  await $.turn.complete(completed("答えです。"))
+  await observed.idle()
+  await settle()
+  expect(observed.plays()).toHaveLength(1)
+  await $.command.run(command("test テストです。"))
+  await observed.started
+  await $.turn.complete({ ...completed("答えです。"), turnId: "next" })
+  await settle()
+  // The notice waits for the sentence still being synthesized before it.
+  expect(observed.plays()).toHaveLength(1)
+  await $.command.run(command("stop"))
+  await observed.idle()
+})
+
+test("a notice the fallback read is not kept: the engine may be back next time", { options: { ...notify, fallback: "command" } }, async ($, on) => {
+  const observed = host(on)
+  await $.session.start(start)
+  observed.engine.synthesisExit = 1
+  await $.turn.complete(completed("答えです。"))
+  await observed.idle()
+  await settle()
+  expect(keptClips(observed)).toEqual([])
+})
+
+test("/tts cache counts the clips kept, and clear removes them so the next notice is synthesized again", { options: notify }, async ($, on) => {
+  const observed = host(on)
+  await $.session.start(start)
+  await $.turn.complete(completed("答えです。"))
+  await observed.idle()
+  await settle()
+  expect((await $.command.run(command("cache"))).text).toBe("通知の音声を 1 件保存しています（/data/tts/notices）\n→ 作り直すには /tts cache clear")
+  expect((await $.command.run(command("cache clear"))).text).toBe("保存していた通知の音声を 1 件消しました。次に言うときに作り直します")
+  expect(keptClips(observed)).toEqual([])
+  await $.turn.complete({ ...completed("答えです。"), turnId: "next" })
+  await observed.idle()
+  await settle()
+  expect(observed.spoken()).toEqual(["完了しました。", "完了しました。"])
+  expect(keptClips(observed)).toHaveLength(1)
+})
+
+test("without a data folder, notices are said again from their clips for the session alone", { options: notify }, async ($, on) => {
+  const observed = host(on)
+  observed.data.folder = undefined
+  await $.session.start(start)
+  for (const turnId of ["a", "b"]) {
+    await $.turn.complete({ ...completed("答えです。"), turnId })
+    await observed.idle()
+  }
+  await settle()
+  expect(observed.spoken()).toEqual(["完了しました。"])
+  expect(observed.data.copies).toEqual([])
+  expect((await $.command.run(command("cache"))).text).toContain("このセッションの間だけ")
+})
+
+test("clips kept past the limit go as a session starts, the oldest first, with parts left copying", { options: notify }, async ($, on) => {
+  const observed = host(on)
+  // Two hours in: a part written at 0 was left by a session that stopped copying it.
+  observed.clock.now = 7_200_000
+  for (let index = 0; index < 202; index++) observed.kept.set(`/data/tts/notices/${String(index).padStart(3, "0")}.wav`, index)
+  observed.kept.set("/data/tts/notices/old.wav.x.part", 0)
+  await $.session.start(start)
+  await observed.idle()
+  await settle()
+  expect(observed.removed.filter(path => path.includes("/notices/")).sort()).toEqual(["/data/tts/notices/000.wav", "/data/tts/notices/001.wav", "/data/tts/notices/old.wav.x.part"])
+})

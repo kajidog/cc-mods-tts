@@ -19,6 +19,7 @@ export const voicevox: Engine = {
         down: [`応答しません（${url}）`, "起動するか、/tts config で URL を直す"],
       },
       probe: curlProbe(`${url}/version`),
+      sound: voice => JSON.stringify(["voicevox", url, speakerOf(voice), Number(options.speed)]),
       synthesis: (text, out, voice) => {
         const style = speakerOf(voice)
         return [query(text, style), { argv: curlPost(`${url}/synthesis?speaker=${style}`, out), stdin: withSpeed }]

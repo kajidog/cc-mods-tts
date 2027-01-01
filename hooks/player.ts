@@ -28,6 +28,11 @@ export function findPlayerCommand(isWindows: boolean): string[] {
   ]
 }
 
+/** Whether prepareAudioCommand pads the end of a clip for `player`: a clip kept for one is heard otherwise by another. */
+export function isPadded(player: string | undefined): boolean {
+  return player === "ffplay" || player === "powershell"
+}
+
 /**
  * Cuts long engine pauses, then gives ffplay and SoundPlayer time to finish speech.
  * Padding must be in the WAV: ffplay does not flush an apad filter at EOF.
@@ -35,7 +40,7 @@ export function findPlayerCommand(isWindows: boolean): string[] {
  */
 export function prepareAudioCommand(file: string, player: string | undefined, isWindows = false): string[] {
   const edge = (keep: number) => `silenceremove=start_periods=1:start_threshold=-45dB:start_silence=${keep}`
-  const padding = player === "ffplay" || player === "powershell" ? `,apad=pad_dur=${TAIL_PADDING_SECONDS}` : ""
+  const padding = isPadded(player) ? `,apad=pad_dur=${TAIL_PADDING_SECONDS}` : ""
   const filter = `${edge(0.05)},areverse,${edge(0.2)},areverse${padding}`
   if (isWindows) return powershellCommand([
     "if (-not (Get-Command ffmpeg -CommandType Application -ErrorAction SilentlyContinue)) { exit 0 }",
