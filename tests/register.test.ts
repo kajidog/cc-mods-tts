@@ -1467,3 +1467,31 @@ test("a failure notice left empty says nothing in any mode", { options: { ...opt
   await settle()
   expect(observed.spoken()).toEqual([])
 })
+
+test("a turn stopped by the API is said by the kind StopFailure named just before it ended", { options: { ...options, mode: "final" } }, async ($, on) => {
+  const observed = host(on)
+  on("classic.StopFailure", () => ({}))
+  await $.session.start(start)
+  const stopped = async (turnId: string, error?: "rate_limit" | "overloaded" | "billing_error", agentId?: string) => {
+    await $.turn.start({ text: "q", turnId })
+    if (error !== undefined) await $.classic.StopFailure({ error, last_assistant_message: "API Error", ...(agentId === undefined ? {} : { agent_id: agentId }) })
+    await $.turn.complete({ ...completed(""), reason: "error", turnId })
+    await observed.idle()
+  }
+  await stopped("a", "rate_limit")
+  await stopped("b", "overloaded")
+  await stopped("c", "billing_error")
+  // A subagent's failure is its own: the main loop's turn that fails after it says an error.
+  await stopped("d", "rate_limit", "agent")
+  // What a turn before stopped on says nothing of this one.
+  await stopped("e")
+  await settle()
+  expect(observed.spoken()).toEqual([
+    "レート制限で止まりました。",
+    "サーバー側の問題で止まりました。",
+    "アカウントの問題で止まりました。",
+    "エラーで止まりました。",
+  ])
+  // The error notice, synthesized for d, is said again from its clip for e.
+  expect(observed.plays()).toHaveLength(5)
+})

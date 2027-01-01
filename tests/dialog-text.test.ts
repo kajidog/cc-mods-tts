@@ -1,6 +1,6 @@
 import { expect, test } from "claude-code/testing"
 
-import { dialogSpeech as speechWith, waitingNotice } from "../hooks/dialog-text"
+import { dialogSpeech as speechWith, failureNotice, waitingNotice } from "../hooks/dialog-text"
 
 const notices = {
   done: "",
@@ -64,4 +64,13 @@ test("leaves a permission prompt to its tool's notice, and a dialog or an unknow
   expect(waitingNotice("dialog open", notices)).toBeUndefined()
   expect(waitingNotice("something new", notices)).toBeUndefined()
   expect(waitingNotice(undefined, notices)).toBeUndefined()
+})
+
+test("an API error is said by its kind: the rate limit, the server's side, the account, else as an error", () => {
+  expect(failureNotice("rate_limit")).toBe("rateLimit")
+  for (const error of ["overloaded", "server_error"] as const) expect(failureNotice(error)).toBe("server")
+  for (const error of ["authentication_failed", "oauth_org_not_allowed", "account_on_hold", "verification_required", "billing_error", "cloud_credential_error"] as const) {
+    expect(failureNotice(error)).toBe("account")
+  }
+  for (const error of ["invalid_request", "model_not_found", "max_output_tokens", "unknown", undefined] as const) expect(failureNotice(error)).toBe("error")
 })
